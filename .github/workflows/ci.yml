@@ -108,7 +108,37 @@ jobs:
           exit 1
 
       # Exercise the artifact consumer even when Sonar is skipped for a bot/fork.
+      # Listing metadata can succeed before the archive download endpoint is ready.
+      # Retry the actual download; the final attempt must succeed if earlier ones fail.
       - name: Download coverage for artifact validation
+        id: coverage-download-first
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ steps.upload-coverage.outputs.artifact-id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/forge-publish-coverage-roundtrip
+
+      - name: Wait before retrying coverage download
+        if: steps.coverage-download-first.outcome == 'failure'
+        run: sleep 5
+
+      - name: Retry coverage download
+        id: coverage-download-second
+        if: steps.coverage-download-first.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ steps.upload-coverage.outputs.artifact-id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/forge-publish-coverage-roundtrip
+
+      - name: Wait before final coverage download attempt
+        if: steps.coverage-download-second.outcome == 'failure'
+        run: sleep 10
+
+      - name: Download coverage (final attempt)
+        if: steps.coverage-download-second.outcome == 'failure'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           artifact-ids: ${{ steps.upload-coverage.outputs.artifact-id }}
