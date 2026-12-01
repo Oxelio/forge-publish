@@ -90,6 +90,23 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+      # The upload may be finalized before the run's artifact list is updated.
+      - name: Wait for coverage artifact availability
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ steps.upload-coverage.outputs.artifact-id }}
+        run: |
+          test -n "${ARTIFACT_ID}"
+          for attempt in {1..12}; do
+            if gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?name=sonar-coverage" \
+              --jq '.artifacts[].id' | grep -Fxq "${ARTIFACT_ID}"; then
+              exit 0
+            fi
+            if [ "${attempt}" -lt 12 ]; then sleep 5; fi
+          done
+          echo '::error::Coverage artifact was not visible within the retry window.'
+          exit 1
+
       # Exercise the artifact consumer even when Sonar is skipped for a bot/fork.
       - name: Download coverage for artifact validation
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
