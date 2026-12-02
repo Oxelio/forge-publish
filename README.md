@@ -14,6 +14,7 @@ Supported package types:
 - Debian packages
 - Generic packages
 - NPM packages
+- Local Docker container images
 
 The project focuses on explicit publication targets, secure credential handling, predictable CI/CD use, and a small implementation surface.
 
@@ -22,6 +23,7 @@ The project focuses on explicit publication targets, secure credential handling,
 - Python 3.11 or newer
 - Access to a Forgejo instance
 - A Forgejo account and access token
+- Docker CLI and a running local Docker daemon only when publishing container images. Use a trusted HTTPS registry (not a loopback registry).
 - npm 11.0.0 or newer and a compatible Node.js runtime only when publishing NPM packages. npm 11.0.0 requires Node.js `^20.17.0 || >=22.9.0`. Prereleases of the minimum 11.0.0 release, such as 11.0.0-rc.0, are not supported; prereleases of later versions, such as 11.0.1-beta.1, satisfy the version check.
 
 Forgejo compatibility targets are **15.x LTS** and **16.x stable**, with explicit
@@ -116,6 +118,14 @@ forge-publish npm
 ```
 
 NPM pack lifecycle scripts are disabled by default. Build generated files before publishing, or use `--allow-pack-scripts` only for trusted packages. Enabling hooks can expose later publication credentials to background processes; see [NPM publishing](docs/publishing.md#npm).
+
+Publish an existing Docker image (no Dockerfile or build required):
+
+```bash
+forge-publish docker app-api:1.4.0 --package app-api --version 1.4.0
+```
+
+See [Docker publishing](docs/publishing.md#docker) for TLS prerequisites, context support and tag replacement policy.
 
 All publishing commands support `--dry-run`.
 

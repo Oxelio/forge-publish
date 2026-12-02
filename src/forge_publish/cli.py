@@ -7,7 +7,7 @@ import click
 from .client import ForgejoClient
 from .config import configure, load_config
 from .errors import ForgePublishError
-from .publishers import deb, generic, npm
+from .publishers import deb, docker, generic, npm
 
 
 def _create_client(
@@ -206,6 +206,37 @@ def npm_command(
             directory=directory,
             dry_run=dry_run,
             allow_pack_scripts=allow_pack_scripts,
+        )
+    except ForgePublishError as exc:
+        raise click.ClickException(str(exc)) from exc
+
+@main.command("docker")
+@click.argument("source")
+@click.option("--package", "package_name", help="Destination container package name.")
+@click.option("--version", help="Destination tag; defaults to an explicit source tag.")
+@click.option(
+    "--allow-existing-tag",
+    is_flag=True,
+    help="Allow replacement of an existing remote package version.",
+)
+@click.option("--dry-run", is_flag=True)
+def docker_command(
+    source: str,
+    package_name: str | None,
+    version: str | None,
+    allow_existing_tag: bool,
+    dry_run: bool,
+):
+    """Publish an existing local Docker image."""
+    try:
+        config = load_config(require_token=not dry_run)
+        docker.publish(
+            config=config,
+            source=source,
+            package=package_name,
+            version=version,
+            dry_run=dry_run,
+            allow_existing_tag=allow_existing_tag,
         )
     except ForgePublishError as exc:
         raise click.ClickException(str(exc)) from exc
