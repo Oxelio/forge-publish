@@ -82,6 +82,54 @@ The package is first packed without Forgejo credentials. The generated archive i
 
 Inherited `npm_config_*` variables are intentionally rejected case-insensitively rather than selectively allowlisted, including proxy, custom-CA, retry, timeout, and cache settings expressed through npm configuration. For supported network or trust customization, use standard environment variables such as `HTTPS_PROXY`, `NO_PROXY`, and `NODE_EXTRA_CA_CERTS`; these remain available to npm. This keeps the registry, authentication file, TLS verification, and authenticated publish behavior deterministic.
 
+## Docker
+
+Publish an already-built, explicitly tagged image:
+
+```bash
+forge-publish docker app-api:1.4.0
+forge-publish docker app-api:1.4.0 --package renamed-api --version Release-1
+forge-publish docker app-api:1.4.0 --dry-run
+```
+
+With a full local image ID, supply both `--package` and `--version`.
+The last source repository component and explicit source tag are the defaults.
+An implicit destination `latest` is refused; specify `--version latest` to
+choose it deliberately. Owner and package are lowercased; tag case is preserved.
+The destination is `host[:port]/owner/package:tag`. Package names are single
+Docker repository components. The Forgejo URL must be canonical HTTPS without
+a path prefix, and have a DNS name or IPv4 address with a dot or explicit port.
+
+The Docker CLI and a running local daemon are required, including for dry-run.
+The selected local Unix socket or Windows named-pipe endpoint is explicitly
+preserved, including Docker Desktop contexts. Remote TCP/SSH contexts, IPv6
+registry literals, archives, multi-image manifests, image builds and explicit
+multi-platform publication are outside this command's scope.
+
+Docker checks the source image and any local destination tag before mutation.
+A conflicting local tag is never intentionally replaced. New destination tags
+are retained after publication, including after a failed push; existing images
+and tags are not automatically deleted. The remote version is checked using
+Forgejo's package API over verified TLS. Existing versions are refused unless
+`--allow-existing-tag` is explicitly supplied. This check is not atomic with
+the push: concurrent local tag changes or remote writers must be excluded by
+the operator or CI concurrency policy. A successful push reports its digest
+when Docker returns one.
+
+Install the registry CA in the Docker daemon's trust store (for example
+`/etc/docker/certs.d/<host:port>/ca.crt` on Linux) and in the trust store used
+by Python requests (or use `REQUESTS_CA_BUNDLE`). Docker must not mark the
+target insecure. Custom insecure CIDRs and loopback registry addresses are
+refused. Do not configure Docker Desktop or daemon-side DNS differently from
+the client for the target registry. No insecure-TLS flag is provided.
+The token needs package read/write permission. Authentication is isolated
+from the user's existing Docker configuration; see [security](security.md#docker-credential-isolation).
+
+Dry-run performs only local read-only context and image inspection, including
+the local destination collision check. It does not resolve a token, contact
+the registry, create credentials, tag or push. It cannot certify remote tag
+availability or registry TLS/authentication.
+
 ## Dry-run
 
 Every publisher supports `--dry-run`.
@@ -102,10 +150,10 @@ forge-publish deb package.deb \
 forge-publish npm --dry-run
 ```
 
-Dry-run validates local metadata and displays the operation without requiring a Forgejo token.
+Dry-run validates local metadata and displays the operation without requiring a Forgejo token. Docker additionally requires a running local daemon for read-only inspection.
 
 ## Insecure TLS
 
 Debian and Generic publication support `--insecure` for controlled environments using certificates that cannot be validated by the local trust store.
 
-Prefer installing the correct CA certificate instead. NPM publication does not expose an insecure-TLS option.
+Prefer installing the correct CA certificate instead. NPM and Docker publication do not expose an insecure-TLS option.

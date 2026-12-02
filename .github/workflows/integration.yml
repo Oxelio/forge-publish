@@ -73,6 +73,10 @@ jobs:
       - name: Prepare Forgejo TLS files
         run: |
           mkdir -p "${RUNNER_TEMP}/forgejo"
+          bind_ip="$(ip -4 route get 1.1.1.1 | awk '{for(i=1;i<=NF;i++) if($i=="src") print $(i+1)}')"
+          test -n "${bind_ip}"
+          echo "FORGEJO_BIND_IP=${bind_ip}" >> "${GITHUB_ENV}"
+          printf '%s forgejo-ci.test\n' "${bind_ip}" | sudo tee -a /etc/hosts
           openssl req \
             -x509 \
             -newkey rsa:2048 \
@@ -81,24 +85,36 @@ jobs:
             -nodes \
             -keyout "${RUNNER_TEMP}/forgejo/key.pem" \
             -out "${RUNNER_TEMP}/forgejo/cert.pem" \
-            -subj "/CN=localhost" \
-            -addext "subjectAltName=DNS:localhost,IP:127.0.0.1"
+            -subj "/CN=forgejo-ci.test" \
+            -addext "subjectAltName=DNS:forgejo-ci.test"
           sudo chown -R 1000:1000 "${RUNNER_TEMP}/forgejo"
+
+      - name: Trust Forgejo CA for Docker registry and token service
+        run: |
+          registry=forgejo-ci.test:3000
+          sudo mkdir -p "/etc/docker/certs.d/${registry}"
+          sudo install -m 0644 "${RUNNER_TEMP}/forgejo/cert.pem" "/etc/docker/certs.d/${registry}/ca.crt"
+          sudo install -m 0644 "${RUNNER_TEMP}/forgejo/cert.pem" /usr/local/share/ca-certificates/forgejo-ci.crt
+          sudo update-ca-certificates
+          # Restart before launching the fixture so daemon/containerd trust caches
+          # cannot retain the previous CA set.
+          sudo systemctl restart containerd docker
+          docker info >/dev/null
 
       - name: Start Forgejo
         run: |
           docker run \
             --detach \
             --name forgejo \
-            --publish 127.0.0.1:3000:3000 \
+            --publish "${FORGEJO_BIND_IP}:3000:3000" \
             --volume "${RUNNER_TEMP}/forgejo:/data" \
             --env USER_UID=1000 \
             --env USER_GID=1000 \
             --env FORGEJO__security__INSTALL_LOCK=true \
             --env FORGEJO__service__DISABLE_REGISTRATION=true \
             --env FORGEJO__server__PROTOCOL=https \
-            --env FORGEJO__server__DOMAIN=localhost \
-            --env FORGEJO__server__ROOT_URL=https://localhost:3000/ \
+            --env FORGEJO__server__DOMAIN=forgejo-ci.test \
+            --env FORGEJO__server__ROOT_URL=https://forgejo-ci.test:3000/ \
             --env FORGEJO__server__HTTP_PORT=3000 \
             --env FORGEJO__server__CERT_FILE=/data/cert.pem \
             --env FORGEJO__server__KEY_FILE=/data/key.pem \
@@ -112,7 +128,7 @@ jobs:
               --fail \
               --silent \
               --show-error \
-              https://localhost:3000/api/v1/version > "${RUNNER_TEMP}/forgejo-version.json"; then
+              https://forgejo-ci.test:3000/api/v1/version > "${RUNNER_TEMP}/forgejo-version.json"; then
               jq --exit-status --arg version "${FORGEJO_VERSION}" \
                 '(.version | split("+")[0]) == $version' "${RUNNER_TEMP}/forgejo-version.json"
               printf 'Verified Forgejo %s\n' "${FORGEJO_VERSION}"
@@ -158,7 +174,7 @@ jobs:
       - name: Configure forge-publish
         run: |
           forge-publish config \
-            --url https://localhost:3000 \
+            --url https://forgejo-ci.test:3000 \
             --owner integration \
             --username integration
 
@@ -166,7 +182,8 @@ jobs:
         run: |
           printf 'untrusted TLS integration\n' > "${RUNNER_TEMP}/untrusted-tls.bin"
 
-          if forge-publish generic "${RUNNER_TEMP}/untrusted-tls.bin" \
+          # Explicitly use the unmodified certifi bundle, not the runner trust store.
+          if REQUESTS_CA_BUNDLE="$(python -m certifi)" forge-publish generic "${RUNNER_TEMP}/untrusted-tls.bin" \
             --package untrusted-tls \
             --version 1.0.0 \
             2> "${RUNNER_TEMP}/untrusted-tls.log"; then
@@ -236,7 +253,7 @@ jobs:
             cat > "${package_root}/.npmrc" <<'EOF'
           strict-ssl=false
           ignore-scripts=false
-          //localhost:3000/api/packages/integration/npm/:_authToken=project-token-must-not-win
+          //forgejo-ci.test:3000/api/packages/integration/npm/:_authToken=project-token-must-not-win
           EOF
           }
 
@@ -334,6 +351,34 @@ jobs:
             "${RUNNER_TEMP}/forge-publish-integration_1.0.0_all.deb" \
             --distribution integration \
             --component main
+
+      - name: Publish and pull Docker image with verified TLS
+        env:
+          REQUESTS_CA_BUNDLE: ${{ runner.temp }}/forgejo/cert.pem
+        run: |
+          registry=forgejo-ci.test:3000
+          target="${registry}/integration/integration-docker:Release-1"
+          printf 'forge-publish Docker integration\n' > "${RUNNER_TEMP}/image-content"
+          tar -C "${RUNNER_TEMP}" -cf - image-content | docker import - forge-source:1.0.0
+          source_id="$(docker image inspect --format '{{.Id}}' forge-source:1.0.0)"
+          forge-publish docker forge-source:1.0.0 --package integration-docker --version Release-1 --dry-run
+          if docker image inspect "${target}" >/dev/null 2>&1; then
+            echo "Dry-run unexpectedly created a local tag." >&2
+            exit 1
+          fi
+          forge-publish docker forge-source:1.0.0 --package integration-docker --version Release-1
+          test "$(docker image inspect --format '{{.Id}}' "${target}")" = "${source_id}"
+          if forge-publish docker forge-source:1.0.0 --package integration-docker --version Release-1; then
+            echo "Expected existing remote version to be rejected." >&2
+            exit 1
+          fi
+          docker image rm "${target}" forge-source:1.0.0
+          export DOCKER_CONFIG="$(mktemp -d)"
+          trap 'rm -rf "${DOCKER_CONFIG}"' EXIT
+          printf '{"auths":{"forge-publish.invalid":{}}}\n' > "${DOCKER_CONFIG}/config.json"
+          printf '%s\n' "${FORGE_PUBLISH_TOKEN}" | docker login --username integration --password-stdin "${registry}"
+          docker pull "${target}"
+          test "$(docker image inspect --format '{{.Id}}' "${target}")" = "${source_id}"
 
       - name: Show Forgejo logs on failure
         if: ${{ failure() }}

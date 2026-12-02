@@ -61,3 +61,33 @@ Avoiding plaintext temporary storage does not isolate credentials from processes
 The `npm_config_*` rejection is intentionally blanket and case-insensitive. forge-publish does not maintain an allowlist for npm configuration variables, because inherited npm configuration can affect publication-sensitive behavior and standard environment variables already cover the required network/trust cases without weakening registry, credential, or TLS isolation. This means npm-style proxy, CA, retry, timeout, or cache variables are stripped when expressed as `npm_config_*`; use standard variables such as `HTTPS_PROXY`, `NO_PROXY`, and `NODE_EXTRA_CA_CERTS` instead.
 
 Running the authenticated publish outside the package directory prevents a project-local `.npmrc` from overriding the temporary Forgejo credentials or TLS policy. Requiring npm 11.0.0 or newer ensures `--ignore-scripts` disables `prepare` during packing and command-line publication settings take precedence over conflicting `publishConfig` values. npm 10.x can execute `prepare` even with `--ignore-scripts` and is rejected before packing or creating authentication files. Prereleases of the minimum 11.0.0 release, such as `11.0.0-rc.0`, are rejected, while prereleases of later versions, such as `11.0.1-beta.1`, satisfy the implemented version check. The temporary archive and authentication file are removed automatically.
+
+## Docker credential isolation
+
+Docker publication resolves the active local socket or Windows named pipe
+before switching configuration. Remote Docker TCP/SSH contexts are refused.
+The Forgejo token and inherited Docker authentication JSON are removed from
+the subprocess environment case-insensitively; login receives the token only
+through `--password-stdin`. Every authenticated Docker operation explicitly
+uses a newly created temporary Docker configuration directory and the selected
+daemon endpoint. The configuration is seeded with a non-secret placeholder
+auth entry to prevent automatic credential-helper selection; no existing
+Docker configuration or helper settings are copied. The temporary file may
+contain base64-encoded credentials written by Docker, and is deleted on normal
+success or failure. A forced process termination or filesystem failure may
+prevent cleanup.
+
+Only trusted local Docker installations, daemons, DNS and same-user
+processes are supported. Temporary directory isolation does not protect
+against an administrator or other processes running under the same account.
+Docker's output is not echoed on errors, as it can contain registry-provided
+data. Errors identify the failed operation and exit status; run independent
+Docker diagnostics without exposing credentials when necessary.
+
+The remote tag check uses verified HTTPS and refuses redirects or ambiguous
+HTTP status codes. The daemon's insecure-registry policy is checked before
+authentication, including explicit target entries and custom CIDRs. Loopback
+registries are rejected because Docker implicitly treats them as insecure.
+The client and daemon must resolve the registry consistently. Use a trusted
+registry certificate and configure both Docker and Python certificate trust.
+The tag check and subsequent push are not atomic; serialize writers.
