@@ -297,14 +297,17 @@ def _check_remote_tag(
         return request
 
     try:
-        with create_session() as session, session.get(
-            url,
-            auth=authenticate,
-            timeout=(10, 30),
-            verify=True,
-            allow_redirects=False,
-            stream=True,
-        ) as response:
+        with (
+            create_session() as session,
+            session.get(
+                url,
+                auth=authenticate,
+                timeout=(10, 30),
+                verify=True,
+                allow_redirects=False,
+                stream=True,
+            ) as response,
+        ):
             status = response.status_code
     except requests.RequestException as exc:
         raise PackageError(
