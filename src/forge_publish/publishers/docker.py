@@ -114,11 +114,7 @@ def plan(
 
 def _environment() -> dict[str, str]:
     excluded = {TOKEN_ENV_VAR.casefold(), "docker_auth_config"}
-    return {
-        key: value
-        for key, value in os.environ.items()
-        if key.casefold() not in excluded
-    }
+    return {k: v for k, v in os.environ.items() if k.casefold() not in excluded}
 
 
 @dataclass(frozen=True)
@@ -196,9 +192,7 @@ def _local_cli() -> DockerCLI:
         "docker_cert_path",
         "docker_api_version",
     }
-    clean = {
-        key: value for key, value in environment.items() if key.casefold() not in excluded
-    }
+    clean = {k: v for k, v in environment.items() if k.casefold() not in excluded}
     return replace(cli, host=host, environment=clean)
 
 
@@ -241,7 +235,7 @@ def _require_secure_registry(cli: DockerCLI, publication: PublishPlan) -> None:
         }
         indexes = config["IndexConfigs"]
         if not isinstance(indexes, dict):
-            raise ValueError
+            raise TypeError
         insecure = {
             name.casefold()
             for name, info in indexes.items()
@@ -262,9 +256,8 @@ def _require_secure_registry(cli: DockerCLI, publication: PublishPlan) -> None:
         addresses = socket.getaddrinfo(publication.hostname, None)
         if not addresses:
             raise ValueError
-        if any(
-            ipaddress.ip_address(str(address[4][0])).is_loopback for address in addresses
-        ):
+        ips = [ipaddress.ip_address(str(address[4][0])) for address in addresses]
+        if any(ip.is_loopback for ip in ips):
             raise PackageError(
                 "Docker treats loopback registries as insecure. Use a non-loopback "
                 "registry address with a trusted TLS certificate."
@@ -282,7 +275,8 @@ def _check_remote_tag(
     package = quote(publication.package, safe="")
     version = quote(publication.version, safe="")
     url = (
-        f"{config.url.rstrip('/')}/api/v1/packages/{owner}/container/{package}/{version}"
+        f"{config.url.rstrip('/')}/api/v1/packages/{owner}/container/"
+        f"{package}/{version}"
     )
     token = config.token
 

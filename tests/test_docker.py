@@ -27,10 +27,9 @@ def config():
 
 
 def test_plan_defaults_and_renaming(config):
-    assert (
-        docker.plan(config, "registry.example:5000/team/app:Release-1", None, None).target
-        == "forge.example.com:8443/software/app:Release-1"
-    )
+    source = "registry.example:5000/team/app:Release-1"
+    publication = docker.plan(config, source, None, None)
+    assert publication.target == "forge.example.com:8443/software/app:Release-1"
     assert docker.plan(config, IMAGE_ID, "Renamed", "Release-1").target == TARGET
     assert docker.plan(config, "app:latest", None, "latest").version == "latest"
 
@@ -200,7 +199,8 @@ def test_publish_uses_isolated_config_and_preserves_daemon(config, fake_docker, 
     assert state["target"] == IMAGE_ID
     assert credentials and all(not path.exists() for path in credentials)
     remote.assert_called_once_with(
-        "https://forge.example.com:8443/api/v1/packages/software/container/renamed/Release-1",
+        "https://forge.example.com:8443/api/v1/packages/"
+        "software/container/renamed/Release-1",
         auth=ANY,
         timeout=(10, 30),
         verify=True,
@@ -310,7 +310,9 @@ def test_docker_cli_not_installed(monkeypatch):
         docker._local_cli()
 
 
-@pytest.mark.parametrize("host", ["tcp://remote:2376", "ssh://remote", "npipe:////remote/pipe/docker"])
+@pytest.mark.parametrize(
+    "host", ["tcp://remote:2376", "ssh://remote", "npipe:////remote/pipe/docker"]
+)
 def test_remote_docker_context_refused(monkeypatch, host):
     monkeypatch.setattr(docker.shutil, "which", lambda _: "docker")
     monkeypatch.delenv("DOCKER_CONTEXT", raising=False)

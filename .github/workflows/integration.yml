@@ -89,6 +89,18 @@ jobs:
             -addext "subjectAltName=DNS:forgejo-ci.test"
           sudo chown -R 1000:1000 "${RUNNER_TEMP}/forgejo"
 
+      - name: Trust Forgejo CA for Docker registry and token service
+        run: |
+          registry=forgejo-ci.test:3000
+          sudo mkdir -p "/etc/docker/certs.d/${registry}"
+          sudo install -m 0644 "${RUNNER_TEMP}/forgejo/cert.pem" "/etc/docker/certs.d/${registry}/ca.crt"
+          sudo install -m 0644 "${RUNNER_TEMP}/forgejo/cert.pem" /usr/local/share/ca-certificates/forgejo-ci.crt
+          sudo update-ca-certificates
+          # Restart before launching the fixture so daemon/containerd trust caches
+          # cannot retain the previous CA set.
+          sudo systemctl restart containerd docker
+          docker info >/dev/null
+
       - name: Start Forgejo
         run: |
           docker run \
@@ -170,7 +182,8 @@ jobs:
         run: |
           printf 'untrusted TLS integration\n' > "${RUNNER_TEMP}/untrusted-tls.bin"
 
-          if forge-publish generic "${RUNNER_TEMP}/untrusted-tls.bin" \
+          # Explicitly use the unmodified certifi bundle, not the runner trust store.
+          if REQUESTS_CA_BUNDLE="$(python -m certifi)" forge-publish generic "${RUNNER_TEMP}/untrusted-tls.bin" \
             --package untrusted-tls \
             --version 1.0.0 \
             2> "${RUNNER_TEMP}/untrusted-tls.log"; then
@@ -345,8 +358,6 @@ jobs:
         run: |
           registry=forgejo-ci.test:3000
           target="${registry}/integration/integration-docker:Release-1"
-          sudo mkdir -p "/etc/docker/certs.d/${registry}"
-          sudo cp "${RUNNER_TEMP}/forgejo/cert.pem" "/etc/docker/certs.d/${registry}/ca.crt"
           printf 'forge-publish Docker integration\n' > "${RUNNER_TEMP}/image-content"
           tar -C "${RUNNER_TEMP}" -cf - image-content | docker import - forge-source:1.0.0
           source_id="$(docker image inspect --format '{{.Id}}' forge-source:1.0.0)"
