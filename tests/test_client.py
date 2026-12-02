@@ -151,7 +151,10 @@ def test_upload_uses_timeout(tmp_path: Path) -> None:
     [
         (requests.ConnectionError, "Check registry connectivity and proxy settings"),
         (requests.Timeout, "Request timed out"),
-        (requests.exceptions.SSLError, "TLS handshake or certificate validation failed"),
+        (
+            requests.exceptions.SSLError,
+            "TLS handshake or certificate validation failed",
+        ),
     ],
 )
 def test_upload_reports_network_error(tmp_path: Path, error, message) -> None:
@@ -227,7 +230,10 @@ def test_delete_ignores_404_when_requested() -> None:
     [
         (requests.ConnectionError, "Check registry connectivity and proxy settings"),
         (requests.Timeout, "Request timed out"),
-        (requests.exceptions.SSLError, "TLS handshake or certificate validation failed"),
+        (
+            requests.exceptions.SSLError,
+            "TLS handshake or certificate validation failed",
+        ),
     ],
 )
 def test_delete_reports_network_error(error, message) -> None:
