@@ -481,9 +481,7 @@ def update(*, check: bool, dry_run: bool) -> None:
     perform_update(install, target, env)
 
 
-def perform_update(
-    install: Installation, target: Version, env: dict[str, str]
-) -> None:
+def perform_update(install: Installation, target: Version, env: dict[str, str]) -> None:
     if target <= install.version:
         raise UpdateError(
             "The selected version is not newer than the installed version."
