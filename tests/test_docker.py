@@ -276,7 +276,10 @@ def test_remote_replacement_requires_explicit_consent(config, fake_docker):
     [
         (requests.RequestException, "Check registry connectivity and proxy settings"),
         (requests.Timeout, "Request timed out"),
-        (requests.exceptions.SSLError, "TLS handshake or certificate validation failed"),
+        (
+            requests.exceptions.SSLError,
+            "TLS handshake or certificate validation failed",
+        ),
         (OSError, "Check the configured TLS CA bundle"),
     ],
 )
