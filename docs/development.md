@@ -500,6 +500,8 @@ on Linux and Windows. The integration script builds a test-only old
 version from the current source, installs it by package name from a
 temporary wheelhouse, checks and simulates a public PyPI upgrade, performs
 the upgrade, then verifies installed distribution metadata independently.
-On Windows it additionally exercises the launcher-lock refusal before
-performing the update through the environment's Python interpreter.
-The fixture is never published. The test requires public PyPI access.
+On Windows it exercises the direct launcher handoff and checks the final
+worker status after the executable exits. The script also relocates the
+trusted runner Python into a disposable personal directory, validates the
+interpreter prefix, and tests both base and user-site pip installation
+scopes. The fixture is never published. The test requires public PyPI access.

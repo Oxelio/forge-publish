@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 NAME = "forge-publish"
@@ -37,11 +38,11 @@ def executable(root, name):
     return root / "bin" / name
 
 
-def version(python, env, cwd):
+def version(python, env, cwd, *, user=False):
     return run(
         [
             python,
-            "-I",
+            *(["-E", "-P"] if user else ["-I"]),
             "-c",
             "from importlib.metadata import version; print(version('forge-publish'))",
         ],
@@ -90,8 +91,40 @@ def build_fixture(root, env, repository):
     return wheels
 
 
-def verify_upgrade(python, launcher, env, root):
-    if version(python, env, root) != FIXTURE:
+def wait_for_worker(output):
+    if "upgrade has not completed yet" not in output:
+        raise RuntimeError("The Windows launcher did not hand off the update.")
+    status = Path(
+        next(
+            line.split("Status file : ", 1)[1]
+            for line in output.splitlines()
+            if line.startswith("Status file : ")
+        )
+    )
+    deadline = time.monotonic() + 300
+    try:
+        while time.monotonic() < deadline:
+            try:
+                result = status.read_text(encoding="utf-8", errors="replace")
+            except PermissionError:
+                time.sleep(0.5)
+                continue
+            if "Update failed:" in result:
+                raise RuntimeError(result)
+            if "Updated successfully to " in result:
+                return result
+            time.sleep(0.5)
+        raise RuntimeError("Windows update worker timed out.")
+    finally:
+        # The worker may still hold the status file during error handling.
+        try:
+            status.unlink(missing_ok=True)
+        except PermissionError:
+            pass
+
+
+def verify_upgrade(python, launcher, env, root, *, user=False):
+    if version(python, env, root, user=user) != FIXTURE:
         raise RuntimeError("Fixture version was not installed.")
     check = run([launcher, "update", "--check"], env=env, cwd=root)
     target = next(
@@ -102,28 +135,83 @@ def verify_upgrade(python, launcher, env, root):
     dry_run = run([launcher, "update", "--dry-run"], env=env, cwd=root)
     if f"{NAME}=={target}" not in dry_run:
         raise RuntimeError("Check and dry-run selected different versions.")
-    if version(python, env, root) != FIXTURE:
+    if version(python, env, root, user=user) != FIXTURE:
         raise RuntimeError("Read-only update modified packages.")
+    output = run([launcher, "update"], env=env, cwd=root)
     if os.name == "nt":
-        failure = run([launcher, "update"], env=env, cwd=root, expect_failure=True)
-        if "Windows may lock" not in failure:
-            raise RuntimeError("Windows launcher failure was not handled safely.")
-        if version(python, env, root) != FIXTURE:
-            raise RuntimeError("Windows launcher refusal changed the installation.")
-        command = [python, "-I", "-m", "forge_publish", "update"]
-    else:
-        command = [launcher, "update"]
-    output = run(command, env=env, cwd=root)
+        output = wait_for_worker(output)
     if f"Updated successfully to {target}" not in output:
         raise RuntimeError("Upgrade did not report the expected version.")
-    if version(python, env, root) != target:
+    if version(python, env, root, user=user) != target:
         raise RuntimeError("Installed distribution metadata did not match target.")
     run([launcher, "--version"], env=env, cwd=root)
 
 
+def verify_personal_and_user(root, env, install_env):
+    # Relocate the runner's trusted standalone Python into a disposable
+    # personal directory; never install fixtures into the runner's base.
+    personal = root / "personal-python"
+    shutil.copytree(
+        Path(sys.base_prefix),
+        personal,
+        symlinks=False,
+        ignore=shutil.ignore_patterns("__pycache__"),
+    )
+    python = personal / "python.exe" if os.name == "nt" else personal / "bin/python"
+    actual = run(
+        [python, "-I", "-c", "import sys; print(sys.prefix); print(sys.base_prefix)"],
+        env=env,
+        cwd=root,
+    ).splitlines()
+    if [Path(value).resolve() for value in actual] != [personal.resolve()] * 2:
+        raise RuntimeError("Relocated interpreter is not an independent base Python.")
+    launcher = personal / (
+        "Scripts/forge-publish.exe" if os.name == "nt" else "bin/forge-publish"
+    )
+    run(
+        [python, "-I", "-m", "pip", "install", "--no-user", NAME],
+        env=install_env,
+        cwd=root,
+    )
+    verify_upgrade(python, launcher, env, root)
+    run([python, "-I", "-m", "pip", "uninstall", "-y", NAME], env=env, cwd=root)
+
+    user_home = root / "user-home"
+    user_home.mkdir()
+    appdata = user_home / "AppData" / "Roaming"
+    appdata.mkdir(parents=True)
+    user_env = {**env, "HOME": str(user_home), "APPDATA": str(appdata)}
+    if os.name == "nt":
+        user_env["USERPROFILE"] = str(user_home)
+    user_install = {**install_env, **user_env}
+    run(
+        [python, "-E", "-P", "-m", "pip", "install", "--user", NAME],
+        env=user_install,
+        cwd=root,
+    )
+    scripts = run(
+        [
+            python,
+            "-E",
+            "-P",
+            "-c",
+            (
+                "import sysconfig; print(sysconfig.get_path('scripts', "
+                "scheme=sysconfig.get_preferred_scheme('user')))"
+            ),
+        ],
+        env=user_env,
+        cwd=root,
+    ).strip()
+    user_launcher = Path(scripts) / (f"{NAME}.exe" if os.name == "nt" else NAME)
+    verify_upgrade(python, user_launcher, user_env, root, user=True)
+
+
 def main():
     repository = Path(__file__).resolve().parents[2]
-    with tempfile.TemporaryDirectory(prefix="forge-publish-update-ci-") as directory:
+    with tempfile.TemporaryDirectory(
+        prefix="forge-publish-update-ci-", dir=Path.home()
+    ) as directory:
         root = Path(directory)
         env = {
             key: value
@@ -168,6 +256,7 @@ def main():
             env,
             root,
         )
+        verify_personal_and_user(root, env, install_env)
 
 
 if __name__ == "__main__":

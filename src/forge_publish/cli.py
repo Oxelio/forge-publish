@@ -275,7 +275,7 @@ def docker_command(
     "--dry-run", is_flag=True, help="Show the planned update without installing."
 )
 def update_command(check: bool, dry_run: bool) -> None:
-    """Update an isolated PyPI installation of Forge Publish."""
+    """Check for or install a compatible stable PyPI release."""
     if check and dry_run:
         raise click.UsageError("Choose either --check or --dry-run.")
     try:

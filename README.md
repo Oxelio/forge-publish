@@ -86,11 +86,13 @@ forge-publish update --dry-run
 forge-publish update
 ```
 
-The command selects a newer compatible stable PyPI wheel and delegates to
-pipx or pip in a supported isolated environment. No Forgejo configuration
-is required. On Windows, if the running launcher may be locked, use the
-environment's Python interpreter with `-m forge_publish update` as indicated
-by the command, or run the original package manager manually.
+The read-only check works independently of the installation manager.
+Updates select a newer compatible stable PyPI wheel and delegate to pipx
+or pip in supported isolated environments, verified personal Python
+installations or an existing standard user site. No Forgejo configuration
+is required. On Windows, the executable launcher starts an update worker
+that waits until the launcher exits. The command displays the status file;
+installation is only confirmed by the worker's verified success message.
 See [self-update security and limitations](docs/security.md#self-update).
 
 ## Quick start
