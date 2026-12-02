@@ -10,12 +10,14 @@ import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
+from typing import BinaryIO
 from urllib.parse import quote, urlsplit
 
 import requests
 
 from ..config import TOKEN_ENV_VAR, Config
 from ..errors import PackageError
+from . import docker_archive
 
 _COMPONENT = re.compile(r"[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*")
 _TAG = re.compile(r"\w[\w.-]{0,127}", re.ASCII)
@@ -130,6 +132,7 @@ class DockerCLI:
         *,
         operation: str,
         password: str | None = None,
+        stream: BinaryIO | None = None,
     ) -> str:
         command = [self.executable]
         if self.config_dir is not None:
@@ -137,10 +140,14 @@ class DockerCLI:
         if self.host is not None:
             command.extend(["--host", self.host])
         command.extend(arguments)
+        stdin_text = None if stream is not None else ""
+        if password is not None:
+            stdin_text = password + "\n"
         try:
             result = subprocess.run(
                 command,
-                input="" if password is None else password + "\n",
+                input=stdin_text,
+                stdin=stream,
                 capture_output=True,
                 text=True,
                 errors="replace",
@@ -206,12 +213,16 @@ def _image_id(cli: DockerCLI, reference: str) -> str:
     return image_id
 
 
-def _target_exists(cli: DockerCLI, target: str, image_id: str) -> bool:
+def _local_tag_ids(cli: DockerCLI, target: str) -> set[str]:
     output = cli.run(
         ["image", "ls", "--quiet", "--no-trunc", "--", target],
         operation="local target inspection",
     )
-    ids = set(output.splitlines())
+    return set(output.splitlines())
+
+
+def _target_exists(cli: DockerCLI, target: str, image_id: str) -> bool:
+    ids = _local_tag_ids(cli, target)
     if not ids:
         return False
     if ids != {image_id}:
@@ -354,11 +365,34 @@ def publish(
         print("DRY RUN — no authentication, remote check, tag or push.")
         return
 
+    token = _preflight_remote(
+        config, cli, publication, allow_existing_tag=allow_existing_tag
+    )
+    _push(config, cli, publication, image_id, token)
+
+
+def _preflight_remote(
+    config: Config,
+    cli: DockerCLI,
+    publication: PublishPlan,
+    *,
+    allow_existing_tag: bool,
+) -> str:
     token = config.token
     if not token or any(character in token for character in ("\r", "\n")):
         raise PackageError("A valid single-line Forgejo token is required.")
     _require_secure_registry(cli, publication)
     _check_remote_tag(config, publication, allow_existing_tag=allow_existing_tag)
+    return token
+
+
+def _push(
+    config: Config,
+    cli: DockerCLI,
+    publication: PublishPlan,
+    image_id: str,
+    token: str,
+) -> None:
     try:
         with tempfile.TemporaryDirectory(prefix="forge-publish-docker-") as directory:
             isolated = _isolated_cli(cli, Path(directory))
@@ -392,3 +426,114 @@ def publish(
     if digest is not None:
         print(f"Digest : {digest.group(1)}")
     print(f"Published successfully: {publication.target}")
+
+
+def _require_absent(cli: DockerCLI, reference: str) -> None:
+    canonical = docker_archive.canonical_reference(reference)
+    familiar = canonical
+    if canonical.startswith("docker.io/"):
+        familiar = canonical.removeprefix("docker.io/")
+        if familiar.startswith("library/") and familiar.count("/") == 1:
+            familiar = familiar.removeprefix("library/")
+    for candidate in sorted({reference, canonical, familiar}):
+        if _local_tag_ids(cli, candidate):
+            raise PackageError(
+                f"Archive publication refuses existing local tag: {reference}. "
+                "Use the local-image command or resolve the collision manually."
+            )
+
+
+def _preflight_archive(
+    cli: DockerCLI,
+    contents: docker_archive.ArchiveContents,
+    selected: docker_archive.ArchiveTag,
+    publication: PublishPlan,
+) -> None:
+    target = docker_archive.canonical_reference(publication.target)
+    if target in contents.tags and contents.tags[target] != selected:
+        raise PackageError("Destination conflicts with another embedded archive tag.")
+    for tag in contents.tags.values():
+        _require_absent(cli, tag.reference)
+    if target not in contents.tags:
+        _require_absent(cli, publication.target)
+
+
+def _file_signature(stream: BinaryIO) -> tuple[int, int, int]:
+    info = os.fstat(stream.fileno())
+    return info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _verify_unchanged(stream: BinaryIO, signature: tuple[int, int, int]) -> None:
+    if _file_signature(stream) != signature:
+        raise PackageError("Docker archive changed during inspection or loading.")
+
+
+def _load_archive(
+    cli: DockerCLI,
+    stream: BinaryIO,
+    contents: docker_archive.ArchiveContents,
+    selected: docker_archive.ArchiveTag,
+    signature: tuple[int, int, int],
+) -> str:
+    _verify_unchanged(stream, signature)
+    stream.seek(0)
+    try:
+        cli.run(["image", "load", "--quiet"], operation="load", stream=stream)
+    except PackageError as exc:
+        raise PackageError(
+            "Docker load failed; images or tags may have been partially loaded. "
+            "No publication was attempted. Inspect the daemon before retrying."
+        ) from exc
+    _verify_unchanged(stream, signature)
+    loaded: dict[str, str] = {}
+    for tag in contents.tags.values():
+        image_id = _image_id(cli, tag.reference)
+        if not tag.matches(image_id):
+            raise PackageError(
+                f"Loaded image identity does not match archive metadata: "
+                f"{tag.reference}. "
+                "No publication was attempted."
+            )
+        loaded[tag.reference] = image_id
+    return loaded[selected.reference]
+
+
+def publish_archive(
+    config: Config,
+    archive: Path,
+    source: str | None,
+    package: str | None,
+    version: str | None,
+    *,
+    dry_run: bool,
+    allow_existing_tag: bool = False,
+) -> None:
+    if not archive.is_file():
+        raise PackageError("Docker archive must be a readable regular file.")
+    try:
+        with archive.open("rb") as stream:
+            signature = _file_signature(stream)
+            contents = docker_archive.inspect(stream)
+            _verify_unchanged(stream, signature)
+            selected = contents.select(source)
+            publication = plan(config, selected.reference, package, version)
+            cli = _local_cli()
+            _preflight_archive(cli, contents, selected, publication)
+
+            print(f"Archive: {archive}")
+            print(f"Source : {selected.reference}")
+            print(f"Target : {publication.target}")
+            print("Tags to load: " + ", ".join(sorted(contents.tags)))
+            if dry_run:
+                print("DRY RUN — no load, authentication, remote check, tag or push.")
+                return
+
+            token = _preflight_remote(
+                config, cli, publication, allow_existing_tag=allow_existing_tag
+            )
+            # Recheck tags immediately before load, using the same daemon.
+            _preflight_archive(cli, contents, selected, publication)
+            image_id = _load_archive(cli, stream, contents, selected, signature)
+            _push(config, cli, publication, image_id, token)
+    except OSError as exc:
+        raise PackageError("Unable to read or use Docker archive.") from exc

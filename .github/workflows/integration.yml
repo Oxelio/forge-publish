@@ -380,6 +380,57 @@ jobs:
           docker pull "${target}"
           test "$(docker image inspect --format '{{.Id}}' "${target}")" = "${source_id}"
 
+      - name: Publish and pull Docker save archive with verified TLS
+        env:
+          REQUESTS_CA_BUNDLE: ${{ runner.temp }}/forgejo/cert.pem
+        run: |
+          registry=forgejo-ci.test:3000
+          target="${registry}/integration/integration-archive:Release-2"
+          source=forge-archive-source:1.0.0
+          alias=forge-archive-alias:1.0.0
+          archive="${RUNNER_TEMP}/renamed release.tar"
+          printf 'forge-publish archive integration\n' > "${RUNNER_TEMP}/archive-content"
+          tar -C "${RUNNER_TEMP}" -cf - archive-content | docker import - "${source}"
+          source_id="$(docker image inspect --format '{{.Id}}' "${source}")"
+          docker tag "${source}" "${alias}"
+          docker save -o "${archive}" "${source}" "${alias}"
+          docker image rm "${source}" "${alias}"
+          if forge-publish docker --archive "${archive}" --dry-run; then
+            echo "Expected ambiguous archive to be rejected." >&2
+            exit 1
+          fi
+          forge-publish docker --archive "${archive}" --source "${source}" \
+            --package integration-archive --version Release-2 --dry-run
+          if docker image inspect "${source}" >/dev/null 2>&1; then
+            echo "Dry-run unexpectedly loaded the archive." >&2
+            exit 1
+          fi
+          if docker image inspect "${alias}" >/dev/null 2>&1; then
+            echo "Dry-run unexpectedly loaded the archive alias." >&2
+            exit 1
+          fi
+          printf 'conflicting content\n' > "${RUNNER_TEMP}/archive-content"
+          tar -C "${RUNNER_TEMP}" -cf - archive-content | docker import - "${alias}"
+          conflicting_id="$(docker image inspect --format '{{.Id}}' "${alias}")"
+          if forge-publish docker --archive "${archive}" --source "${source}" \
+            --package integration-archive --version Release-2; then
+            echo "Expected archive tag collision to be rejected." >&2
+            exit 1
+          fi
+          test "$(docker image inspect --format '{{.Id}}' "${alias}")" = "${conflicting_id}"
+          docker image rm "${alias}"
+          forge-publish docker --archive "${archive}" --source "${source}" \
+            --package integration-archive --version Release-2
+          test "$(docker image inspect --format '{{.Id}}' "${target}")" = "${source_id}"
+          test "$(docker image inspect --format '{{.Id}}' "${alias}")" = "${source_id}"
+          docker image rm "${target}" "${source}" "${alias}"
+          export DOCKER_CONFIG="$(mktemp -d)"
+          trap 'rm -rf "${DOCKER_CONFIG}"' EXIT
+          printf '{"auths":{"forge-publish.invalid":{}}}\n' > "${DOCKER_CONFIG}/config.json"
+          printf '%s\n' "${FORGE_PUBLISH_TOKEN}" | docker login --username integration --password-stdin "${registry}"
+          docker pull "${target}"
+          test "$(docker image inspect --format '{{.Id}}' "${target}")" = "${source_id}"
+
       - name: Show Forgejo logs on failure
         if: ${{ failure() }}
         run: docker logs forgejo

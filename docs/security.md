@@ -91,3 +91,27 @@ registries are rejected because Docker implicitly treats them as insecure.
 The client and daemon must resolve the registry consistently. Use a trusted
 registry certificate and configure both Docker and Python certificate trust.
 The tag check and subsequent push are not atomic; serialize writers.
+
+## Docker archive validation
+
+Uncompressed Docker save archives are inspected without extracting their files.
+The scanner reads fixed-size tar headers, seeks past layer payloads and rejects
+unexpected member names, duplicates, links, extended headers, unsupported tar
+header formats and malformed or
+truncated tar framing. Limits are 4,096 tar members, 512 unique tags, 4 MiB per
+metadata read, 32 MiB total metadata reads and 1 MiB trailing tar padding.
+Docker configuration and OCI manifest metadata are verified against their
+SHA-256 identifiers; referenced layer members must exist. Hybrid OCI index
+and Docker manifest tag mappings must agree. Nested multi-platform indexes
+and pure OCI archives are rejected. The Docker daemon performs layer decoding
+and loading; forge-publish does not independently hash every layer or sandbox
+Docker's archive parser. Only accept archives from trusted producers.
+
+Existing local tags are rejected conservatively even when they reference the
+same image. All embedded tags are checked, not just the selected tag. The same
+open file is passed to Docker through stdin without an archive-sized Python
+allocation. File size and timestamps are checked before and after loading;
+this is not protection against a malicious concurrent writer. Use a stable
+archive file and serialize daemon operations. No push is attempted if loading
+fails or the resulting tag identities disagree. Partial loading can leave
+images and tags behind; the CLI does not delete them automatically.

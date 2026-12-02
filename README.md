@@ -125,6 +125,12 @@ Publish an existing Docker image (no Dockerfile or build required):
 forge-publish docker app-api:1.4.0 --package app-api --version 1.4.0
 ```
 
+Publish an image from an uncompressed Docker save archive:
+
+```bash
+forge-publish docker --archive ./release.tar --package app-api --version 1.4.0
+```
+
 See [Docker publishing](docs/publishing.md#docker) for TLS prerequisites, context support and tag replacement policy.
 
 All publishing commands support `--dry-run`.
