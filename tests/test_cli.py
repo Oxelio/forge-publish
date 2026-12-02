@@ -23,7 +23,7 @@ def test_generic_redirect_is_reported_without_success(
     )
     monkeypatch.setattr(cli, "load_config", lambda *, require_token: config)
     session, adapter = redirect_session(status_code)
-    monkeypatch.setattr("forge_publish.client.requests.Session", lambda: session)
+    monkeypatch.setattr("forge_publish.client.create_session", lambda: session)
 
     result = CliRunner().invoke(
         main,
@@ -430,7 +430,7 @@ def test_url_parser_errors_are_reported_before_side_effects(
     monkeypatch.setattr(config_module.keyring, "get_password", fail)
     monkeypatch.setattr(config_module.keyring, "set_password", fail)
     monkeypatch.setattr(config_module.Config, "save", fail)
-    monkeypatch.setattr("forge_publish.client.requests.Session", fail)
+    monkeypatch.setattr("forge_publish.client.create_session", fail)
     monkeypatch.setattr(cli.generic, "publish", fail)
 
     if command == "config":
