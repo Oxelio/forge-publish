@@ -194,6 +194,28 @@ forge-publish npm --dry-run
 
 Dry-run validates local metadata and displays the operation without requiring a Forgejo token. Docker additionally requires a running local daemon for read-only inspection.
 
+## Private CA certificates
+
+For an internal Forgejo instance, install its trusted CA through your operating
+system's certificate management. Default verified Forgejo API requests use
+the system trust store through `truststore`.
+
+For an explicit PEM bundle, set `REQUESTS_CA_BUNDLE` in the process environment.
+Requests also accepts `CURL_CA_BUNDLE` as a fallback. These settings override
+the default Forgejo API trust behavior, not Docker daemon or npm trust.
+For example, in PowerShell:
+
+```powershell
+$env:REQUESTS_CA_BUNDLE = "C:\certificates\company-ca-bundle.pem"
+forge-publish docker frontend:1.4.1
+```
+
+If Docker login succeeds but the Forgejo tag check reports a TLS handshake or
+certificate validation error, check the host's CA trust and any explicit
+bundle override. A successful dry-run does not check remote TLS or credentials.
+Configure the Docker daemon's trusted registry CA separately if required; for
+npm, use its supported trust settings such as `NODE_EXTRA_CA_CERTS`.
+
 ## Insecure TLS
 
 Debian and Generic publication support `--insecure` for controlled environments using certificates that cannot be validated by the local trust store.
