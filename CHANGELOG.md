@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v2.5.0 (2026-12-02)
+
+### Features
+
+- **cli**: Publish Docker archives and add self-update
+  ([`2fa4be1`](https://github.com/Oxelio/forge-publish/commit/2fa4be176d02245ef45eb6c6c2603186a24dfa4e))
+
+
 ## v2.4.0 (2026-12-02)
 
 ### Chores
