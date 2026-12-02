@@ -19,6 +19,7 @@ VALIDATIONS = (
     "TYPECHECK",
     "PYTHON",
     "WINDOWS",
+    "SELF_UPDATE",
 )
 
 
@@ -142,7 +143,7 @@ def test_gate_accepts_only_the_expected_sonar_result(author, fork, sonar):
     [("contributor", False), ("contributor", True), ("dependabot[bot]", False)],
 )
 @pytest.mark.parametrize("validation", VALIDATIONS)
-@pytest.mark.parametrize("result", ["failure", "cancelled", "skipped"])
+@pytest.mark.parametrize("result", ["failure", "cancelled", "skipped", ""])
 def test_every_other_validation_remains_mandatory(author, fork, validation, result):
     sonar = "skipped" if fork or author == "dependabot[bot]" else "success"
     assert (

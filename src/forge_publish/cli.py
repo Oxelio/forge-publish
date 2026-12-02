@@ -4,6 +4,7 @@ from pathlib import Path
 
 import click
 
+from . import updater
 from .client import ForgejoClient
 from .config import configure, load_config
 from .errors import ForgePublishError
@@ -212,7 +213,13 @@ def npm_command(
 
 
 @main.command("docker")
-@click.argument("source")
+@click.argument("source", required=False)
+@click.option(
+    "--archive",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="Load an uncompressed Docker save archive.",
+)
+@click.option("--source", "archive_source", help="Select an embedded archive tag.")
 @click.option("--package", "package_name", help="Destination container package name.")
 @click.option("--version", help="Destination tag; defaults to an explicit source tag.")
 @click.option(
@@ -222,22 +229,56 @@ def npm_command(
 )
 @click.option("--dry-run", is_flag=True)
 def docker_command(
-    source: str,
+    source: str | None,
+    archive: Path | None,
+    archive_source: str | None,
     package_name: str | None,
     version: str | None,
     allow_existing_tag: bool,
     dry_run: bool,
 ):
-    """Publish an existing local Docker image."""
+    """Publish a local Docker image or an image from a Docker save archive."""
+    if archive is not None and source is not None:
+        raise click.UsageError("Use either a positional image or --archive, not both.")
+    if archive is None and (source is None or archive_source is not None):
+        raise click.UsageError(
+            "Specify a local image, or --archive with optional --source."
+        )
     try:
         config = load_config(require_token=not dry_run)
-        docker.publish(
-            config=config,
-            source=source,
-            package=package_name,
-            version=version,
-            dry_run=dry_run,
-            allow_existing_tag=allow_existing_tag,
-        )
+        if archive is not None:
+            docker.publish_archive(
+                config=config,
+                archive=archive,
+                source=archive_source,
+                package=package_name,
+                version=version,
+                dry_run=dry_run,
+                allow_existing_tag=allow_existing_tag,
+            )
+        elif source is not None:
+            docker.publish(
+                config=config,
+                source=source,
+                package=package_name,
+                version=version,
+                dry_run=dry_run,
+                allow_existing_tag=allow_existing_tag,
+            )
+    except ForgePublishError as exc:
+        raise click.ClickException(str(exc)) from exc
+
+
+@main.command("update")
+@click.option("--check", is_flag=True, help="Check for a newer stable release.")
+@click.option(
+    "--dry-run", is_flag=True, help="Show the planned update without installing."
+)
+def update_command(check: bool, dry_run: bool) -> None:
+    """Update an isolated PyPI installation of Forge Publish."""
+    if check and dry_run:
+        raise click.UsageError("Choose either --check or --dry-run.")
+    try:
+        updater.update(check=check, dry_run=dry_run)
     except ForgePublishError as exc:
         raise click.ClickException(str(exc)) from exc

@@ -306,6 +306,27 @@ jobs:
       - name: Run tests
         run: pytest
 
+  self_update:
+    name: Self-update integration (${{ matrix.os }})
+    if: ${{ github.event.pull_request.draft == false }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.11"
+      - name: Install integration tools
+        run: python -m pip install "pip==26.2.1" "pipx==1.18.16"
+      - name: Exercise real upgrades
+        run: python .github/scripts/update-integration.py
+
   gate:
     name: Quality checks
     needs:
@@ -315,6 +336,7 @@ jobs:
       - typecheck
       - python
       - windows
+      - self_update
       - sonar
     if: ${{ always() && github.event.pull_request.draft == false }}
     runs-on: ubuntu-latest
@@ -329,6 +351,7 @@ jobs:
           TYPECHECK_RESULT: ${{ needs.typecheck.result }}
           PYTHON_RESULT: ${{ needs.python.result }}
           WINDOWS_RESULT: ${{ needs.windows.result }}
+          SELF_UPDATE_RESULT: ${{ needs.self_update.result }}
           SONAR_RESULT: ${{ needs.sonar.result }}
           IS_FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
           IS_DEPENDABOT: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'dependabot[bot]' }}
@@ -339,6 +362,7 @@ jobs:
           printf 'Pyright: %s\n' "${TYPECHECK_RESULT}"
           printf 'Python matrix: %s\n' "${PYTHON_RESULT}"
           printf 'Windows matrix: %s\n' "${WINDOWS_RESULT}"
+          printf 'Self-update integration: %s\n' "${SELF_UPDATE_RESULT}"
           printf 'SonarQube Cloud: %s\n' "${SONAR_RESULT}"
 
           if [ "${DEPENDENCY_REVIEW_RESULT}" != "success" ] || \
@@ -346,7 +370,8 @@ jobs:
              [ "${QUALITY_RESULT}" != "success" ] || \
              [ "${TYPECHECK_RESULT}" != "success" ] || \
              [ "${PYTHON_RESULT}" != "success" ] || \
-             [ "${WINDOWS_RESULT}" != "success" ]; then
+             [ "${WINDOWS_RESULT}" != "success" ] || \
+             [ "${SELF_UPDATE_RESULT}" != "success" ]; then
             exit 1
           fi
 

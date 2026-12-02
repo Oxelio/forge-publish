@@ -78,6 +78,21 @@ Use `python -m pip install --upgrade forge-publish` and
 `python -m pip uninstall forge-publish` in that environment for upgrades/removal.
 Editable source installations are described in [Development](docs/development.md#setup).
 
+### Update
+
+```bash
+forge-publish update --check
+forge-publish update --dry-run
+forge-publish update
+```
+
+The command selects a newer compatible stable PyPI wheel and delegates to
+pipx or pip in a supported isolated environment. No Forgejo configuration
+is required. On Windows, if the running launcher may be locked, use the
+environment's Python interpreter with `-m forge_publish update` as indicated
+by the command, or run the original package manager manually.
+See [self-update security and limitations](docs/security.md#self-update).
+
 ## Quick start
 
 Configure the Forgejo instance:
@@ -123,6 +138,12 @@ Publish an existing Docker image (no Dockerfile or build required):
 
 ```bash
 forge-publish docker app-api:1.4.0 --package app-api --version 1.4.0
+```
+
+Publish an image from an uncompressed Docker save archive:
+
+```bash
+forge-publish docker --archive ./release.tar --package app-api --version 1.4.0
 ```
 
 See [Docker publishing](docs/publishing.md#docker) for TLS prerequisites, context support and tag replacement policy.

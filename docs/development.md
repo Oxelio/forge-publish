@@ -491,3 +491,15 @@ corresponding major version documented inline.
 Keep registry-specific behavior in `src/forge_publish/publishers/`.
 
 A publisher should validate inputs, construct the Forgejo endpoint explicitly, support dry-run mode, avoid exposing credentials, and raise application-specific errors for expected failures.
+
+
+## Self-update integration
+
+The PR CI includes real upgrades in disposable pip and pipx environments
+on Linux and Windows. The integration script builds a test-only old
+version from the current source, installs it by package name from a
+temporary wheelhouse, checks and simulates a public PyPI upgrade, performs
+the upgrade, then verifies installed distribution metadata independently.
+On Windows it additionally exercises the launcher-lock refusal before
+performing the update through the environment's Python interpreter.
+The fixture is never published. The test requires public PyPI access.

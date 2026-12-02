@@ -91,3 +91,61 @@ registries are rejected because Docker implicitly treats them as insecure.
 The client and daemon must resolve the registry consistently. Use a trusted
 registry certificate and configure both Docker and Python certificate trust.
 The tag check and subsequent push are not atomic; serialize writers.
+
+## Docker archive validation
+
+Uncompressed Docker save archives are inspected without extracting their files.
+The scanner reads fixed-size tar headers, seeks past layer payloads and rejects
+unexpected member names, duplicates, links, extended headers, unsupported tar
+header formats and malformed or
+truncated tar framing. Limits are 4,096 tar members, 512 unique tags, 4 MiB per
+metadata read, 32 MiB total metadata reads and 1 MiB trailing tar padding.
+Docker configuration and OCI manifest metadata are verified against their
+SHA-256 identifiers; referenced layer members must exist. Hybrid OCI index
+and Docker manifest tag mappings must agree. Nested multi-platform indexes
+and pure OCI archives are rejected. The Docker daemon performs layer decoding
+and loading; forge-publish does not independently hash every layer or sandbox
+Docker's archive parser. Only accept archives from trusted producers.
+
+Existing local tags are rejected conservatively even when they reference the
+same image. All embedded tags are checked, not just the selected tag. The same
+open file is passed to Docker through stdin without an archive-sized Python
+allocation. File size and timestamps are checked before and after loading;
+this is not protection against a malicious concurrent writer. Use a stable
+archive file and serialize daemon operations. No push is attempted if loading
+fails or the resulting tag identities disagree. Partial loading can leave
+images and tags behind; the CLI does not delete them automatically.
+
+
+## Self-update
+
+Updates are explicit and use the public PyPI HTTPS index, not Forgejo.
+The updater compares PEP 440 versions, requires a compatible non-yanked
+stable wheel, refuses downgrades and uses an exact version constraint for
+the installation. It verifies the installed distribution version in a
+fresh Python process before reporting success. Check and dry-run do not
+install packages or create an update constraint file.
+
+Only standard isolated pipx environments using the pip backend and pip
+virtual environments are supported. Editable, direct-URL, externally
+managed, pinned or otherwise ambiguous installations, known private-index
+or custom trust configurations are refused. Indexed pip installations do
+not record their historical index; only use the command for installations
+known to originate from public PyPI. Use your original manager for all
+other installations. Package availability and yank status may change
+between the check and install.
+
+Package manager subprocesses receive a restricted environment, not
+Forgejo tokens, inherited Python injection variables or arbitrary pip
+configuration. Pip uses the public index, disables keyring and source
+builds, and ignores local pip configuration. The update does not load or
+change Forgejo settings. The package manager is responsible for wheel
+installation and dependency resolution; this is not a transactional
+rollback mechanism. Trusted local interpreters, package managers and
+user directories are prerequisites.
+
+On Windows the running executable may be locked. A launcher invocation
+that requires an update is refused before installation; use the explicit
+Python module invocation printed by the command in a new terminal, or
+use pipx/pip manually. Checks and dry-runs remain available from the
+launcher. No detached updater or administrator escalation is used.

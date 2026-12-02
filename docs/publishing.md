@@ -103,7 +103,7 @@ a path prefix, and have a DNS name or IPv4 address with a dot or explicit port.
 The Docker CLI and a running local daemon are required, including for dry-run.
 The selected local Unix socket or Windows named-pipe endpoint is explicitly
 preserved, including Docker Desktop contexts. Remote TCP/SSH contexts, IPv6
-registry literals, archives, multi-image manifests, image builds and explicit
+registry literals, batch manifests, image builds and explicit
 multi-platform publication are outside this command's scope.
 
 Docker checks the source image and any local destination tag before mutation.
@@ -129,6 +129,48 @@ Dry-run performs only local read-only context and image inspection, including
 the local destination collision check. It does not resolve a token, contact
 the registry, create credentials, tag or push. It cannot certify remote tag
 availability or registry TLS/authentication.
+
+### Docker save archives
+
+Publish a tagged image from an uncompressed tar created with `docker save`:
+
+```bash
+docker save -o release.tar app-api:1.4.0
+forge-publish docker --archive ./release.tar --dry-run
+forge-publish docker --archive ./release.tar --package renamed-api --version 2.0.0
+```
+
+The filename is not used to determine the image name or version. When the
+archive contains more than one tagged reference, select one explicitly:
+
+```bash
+forge-publish docker --archive ./release.tar --source app-api:1.4.0
+```
+
+The positional local-image argument and `--archive` are mutually exclusive;
+`--source` is only available in archive mode. Docker loads all embedded tags,
+even when only one is selected for publication. The command refuses existing
+local tags (including identical images and the destination tag) before loading,
+and rejects a destination that conflicts with another embedded tag. To retry
+following a successful load or a partial failure, inspect the daemon and use
+the local-image command or resolve the existing tags manually. Images and tags
+are not automatically removed.
+
+Supported inputs are regular, uncompressed Docker save tar files containing
+`manifest.json`, including single-platform Docker/OCI hybrid archives with
+consistent index metadata. Pure OCI layouts, compressed archives, untagged
+images, multi-platform indexes, links, special files and extended tar headers
+are not supported. Standard USTAR and simple GNU tar headers are supported.
+On recent Docker versions, use `docker save --platform` when needed. The archive must
+remain unchanged while inspected and loaded; use a trusted producer and a
+serialized daemon. See [archive validation](security.md#docker-archive-validation).
+
+Dry-run checks archive metadata and local tag availability without loading,
+requesting credentials, contacting the registry or writing files. For real
+publication, the registry is checked before load, the archive is streamed to
+`docker image load`, and every loaded tag is inspected against its expected
+image identity before the existing secure publication pipeline is invoked.
+A failed or partial load never triggers a push.
 
 ## Dry-run
 
