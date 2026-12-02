@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v2.5.1 (2026-12-02)
+
+### Bug Fixes
+
+- **cli**: Repair self-update on Windows and personal pip installations
+  ([`218866f`](https://github.com/Oxelio/forge-publish/commit/218866f7aa4b1cbe4004036c91784948ebc6ef28))
+
+
 ## v2.5.0 (2026-12-02)
 
 ### Features
