@@ -30,12 +30,7 @@ def entry(source, package, version):
 
 
 def archive_entry(path="renamed release.tar", source=None):
-    value = (
-        "[[images]]\n"
-        f"archive = '{path}'\n"
-        "package = 'worker'\n"
-        "version = '2.0'\n"
-    )
+    value = f"[[images]]\narchive = '{path}'\npackage = 'worker'\nversion = '2.0'\n"
     if source is not None:
         value += f"source = '{source}'\n"
     return value
