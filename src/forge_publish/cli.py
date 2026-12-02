@@ -210,6 +210,7 @@ def npm_command(
     except ForgePublishError as exc:
         raise click.ClickException(str(exc)) from exc
 
+
 @main.command("docker")
 @click.argument("source")
 @click.option("--package", "package_name", help="Destination container package name.")
