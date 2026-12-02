@@ -142,7 +142,16 @@ def test_reference_normalization(reference, expected):
 
 
 @pytest.mark.parametrize(
-    "reference", ["app", "app:é", "../app:1", "app:-x", "Team/app:1", "a//b:1"]
+    "reference",
+    [
+        "app",
+        "app:é",
+        "../app:1",
+        "app:-x",
+        "Team/app:1",
+        "a//b:1",
+        "registry.example:١٢٣/app:1",
+    ],
 )
 def test_invalid_references(reference):
     with pytest.raises(PackageError):
@@ -153,46 +162,52 @@ def test_invalid_references(reference):
     "tags", [(), ("app:1", "docker.io/library/app:1"), ("app",), ("app:é",)]
 )
 def test_invalid_tags(tags):
+    stream = pack(make_files(tags))
     with pytest.raises(PackageError):
-        docker_archive.inspect(pack(make_files(tags)))
+        docker_archive.inspect(stream)
 
 
 @pytest.mark.parametrize("name", ["manifest.json", CONFIG_PATH, LAYER_PATH])
 def test_missing_members(name):
     files = make_files()
     del files[name]
+    stream = pack(files)
     with pytest.raises(PackageError, match="missing"):
-        docker_archive.inspect(pack(files))
+        docker_archive.inspect(stream)
 
 
 def test_invalid_json_and_duplicate_keys():
     for value in (b"{", b'[{"RepoTags":[],"repotags":[]} ]'):
         files = make_files()
         files["manifest.json"] = value
+        stream = pack(files)
         with pytest.raises(PackageError):
-            docker_archive.inspect(pack(files))
+            docker_archive.inspect(stream)
 
 
 def test_config_digest_mismatch():
     files = make_files()
     files[CONFIG_PATH] = b'{"rootfs":{}}'
+    stream = pack(files)
     with pytest.raises(PackageError, match="digest"):
-        docker_archive.inspect(pack(files))
+        docker_archive.inspect(stream)
 
 
 def test_truncated_and_trailing_data():
     raw = pack(make_files()).getvalue()
     for data in (raw[:700], raw[:512], raw + b"hidden"):
+        stream = io.BytesIO(data)
         with pytest.raises(PackageError):
-            docker_archive.inspect(io.BytesIO(data))
+            docker_archive.inspect(stream)
 
 
 def test_rejects_duplicate_and_unexpected_tar_members():
     duplicate = tarfile.TarInfo("manifest.json")
     traversal = tarfile.TarInfo("../manifest.json")
     for entry in (duplicate, traversal):
+        stream = pack(make_files(), extra=entry)
         with pytest.raises(PackageError):
-            docker_archive.inspect(pack(make_files(), extra=entry))
+            docker_archive.inspect(stream)
 
 
 @pytest.mark.parametrize("kind", [tarfile.SYMTYPE, tarfile.LNKTYPE, tarfile.XHDTYPE])
@@ -200,15 +215,17 @@ def test_rejects_links_and_extended_headers(kind):
     entry = tarfile.TarInfo("repositories")
     entry.type = kind
     entry.linkname = CONFIG_PATH
+    stream = pack(make_files(), extra=entry)
     with pytest.raises(PackageError):
-        docker_archive.inspect(pack(make_files(), extra=entry))
+        docker_archive.inspect(stream)
 
 
 def test_rejects_unexpected_legacy_repository_tag():
     files = make_files()
     files["repositories"] = encode({"other": {"1": digest(LAYER)}})
+    stream = pack(files)
     with pytest.raises(PackageError, match="absent"):
-        docker_archive.inspect(pack(files))
+        docker_archive.inspect(stream)
 
 
 def test_rejects_extra_oci_index_tag():
@@ -216,8 +233,9 @@ def test_rejects_extra_oci_index_tag():
     index = json.loads(files["index.json"])
     index["manifests"][0]["annotations"]["io.containerd.image.name"] = "other:Release-1"
     files["index.json"] = encode(index)
+    stream = pack(files)
     with pytest.raises(PackageError, match="tags do not match"):
-        docker_archive.inspect(pack(files))
+        docker_archive.inspect(stream)
 
 
 def test_rejects_multi_platform_index():
@@ -225,28 +243,32 @@ def test_rejects_multi_platform_index():
     index = json.loads(files["index.json"])
     index["manifests"][0]["mediaType"] = "application/vnd.oci.image.index.v1+json"
     files["index.json"] = encode(index)
+    stream = pack(files)
     with pytest.raises(PackageError, match="multi-platform"):
-        docker_archive.inspect(pack(files))
+        docker_archive.inspect(stream)
 
 
 def test_metadata_limit(monkeypatch):
     monkeypatch.setattr(docker_archive, "MAX_METADATA", 8)
+    stream = pack(make_files())
     with pytest.raises(PackageError, match="size limit"):
-        docker_archive.inspect(pack(make_files()))
+        docker_archive.inspect(stream)
 
 
 def test_total_metadata_limit(monkeypatch):
     files = make_files()
     limit = len(files["manifest.json"]) + len(CONFIG) - 1
     monkeypatch.setattr(docker_archive, "MAX_TOTAL_METADATA", limit)
+    stream = pack(files)
     with pytest.raises(PackageError, match="size limit"):
-        docker_archive.inspect(pack(files))
+        docker_archive.inspect(stream)
 
 
 def test_member_limit(monkeypatch):
     monkeypatch.setattr(docker_archive, "MAX_MEMBERS", 1)
+    stream = pack(make_files())
     with pytest.raises(PackageError, match="too many"):
-        docker_archive.inspect(pack(make_files()))
+        docker_archive.inspect(stream)
 
 
 @pytest.fixture
@@ -361,8 +383,9 @@ def test_mismatched_non_selected_tag_never_pushes(config, archive_path, daemon):
 
 
 def test_missing_archive(config, tmp_path):
+    missing = tmp_path / "missing.tar"
     with pytest.raises(PackageError, match="regular file"):
-        publish(config, tmp_path / "missing.tar")
+        publish(config, missing)
 
 
 def test_archive_cli_path_with_spaces(config, archive_path, daemon, monkeypatch):
@@ -424,8 +447,9 @@ def test_docker_cli_streams_archive(monkeypatch, archive_path):
 def test_invalid_manifest_shape(manifest):
     files = make_files()
     files["manifest.json"] = encode(manifest)
+    stream = pack(files)
     with pytest.raises(PackageError):
-        docker_archive.inspect(pack(files))
+        docker_archive.inspect(stream)
 
 
 def test_invalid_configuration_shape():
@@ -436,29 +460,33 @@ def test_invalid_configuration_shape():
     files["manifest.json"] = encode(
         [{"Config": name, "RepoTags": [SOURCE], "Layers": [LAYER_PATH]}]
     )
+    stream = pack(files)
     with pytest.raises(PackageError, match="root filesystem"):
-        docker_archive.inspect(pack(files))
+        docker_archive.inspect(stream)
 
 
 def test_archive_tag_limit(monkeypatch):
     monkeypatch.setattr(docker_archive, "MAX_TAGS", 1)
+    stream = pack(make_files((SOURCE, ALIAS)))
     with pytest.raises(PackageError, match="too many tags"):
-        docker_archive.inspect(pack(make_files((SOURCE, ALIAS))))
+        docker_archive.inspect(stream)
 
 
 @pytest.mark.parametrize("name", ["oci-layout", "index.json"])
 def test_hybrid_requires_both_metadata_files(name):
     files = make_files(hybrid=True)
     del files[name]
+    stream = pack(files)
     with pytest.raises(PackageError, match="missing"):
-        docker_archive.inspect(pack(files))
+        docker_archive.inspect(stream)
 
 
 def test_pure_oci_layout_rejected():
     files = make_files(hybrid=True)
     del files["manifest.json"]
+    stream = pack(files)
     with pytest.raises(PackageError, match="missing"):
-        docker_archive.inspect(pack(files))
+        docker_archive.inspect(stream)
 
 
 @pytest.mark.parametrize(
@@ -475,8 +503,9 @@ def test_invalid_oci_descriptor(field, value):
     index = json.loads(files["index.json"])
     index["manifests"][0][field] = value
     files["index.json"] = encode(index)
+    stream = pack(files)
     with pytest.raises(PackageError):
-        docker_archive.inspect(pack(files))
+        docker_archive.inspect(stream)
 
 
 def test_missing_oci_index_tag():
@@ -484,8 +513,9 @@ def test_missing_oci_index_tag():
     index = json.loads(files["index.json"])
     index["manifests"].pop()
     files["index.json"] = encode(index)
+    stream = pack(files)
     with pytest.raises(PackageError, match="different tags"):
-        docker_archive.inspect(pack(files))
+        docker_archive.inspect(stream)
 
 
 def test_valid_tar_directory():
@@ -498,8 +528,9 @@ def test_valid_tar_directory():
 def test_unexpected_tar_directory():
     entry = tarfile.TarInfo("unexpected/")
     entry.type = tarfile.DIRTYPE
+    stream = pack(make_files(), extra=entry)
     with pytest.raises(PackageError, match="unsupported tar directory"):
-        docker_archive.inspect(pack(make_files(), extra=entry))
+        docker_archive.inspect(stream)
 
 
 def test_destination_conflicting_with_other_archive_tag(config, daemon, tmp_path):

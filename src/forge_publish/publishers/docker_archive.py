@@ -15,6 +15,7 @@ MAX_METADATA = 4 * 1024 * 1024
 MAX_TOTAL_METADATA = 32 * 1024 * 1024
 MAX_TAGS = 512
 MAX_PADDING = 1024 * 1024
+_DEFAULT_REGISTRY = "docker.io"
 _HEX = r"[a-f0-9]{64}"
 _DIGEST = re.compile(rf"sha256:{_HEX}")
 _CONFIG = re.compile(rf"(?:blobs/sha256/({_HEX})|({_HEX})\.json)")
@@ -25,7 +26,7 @@ _FILE = re.compile(
 _DIRECTORY = re.compile(rf"(?:blobs|blobs/sha256|{_HEX})")
 _COMPONENT = re.compile(r"[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*")
 _TAG = re.compile(r"\w[\w.-]{0,127}", re.ASCII)
-_REGISTRY = re.compile(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]{1,5})?")
+_REGISTRY = re.compile(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\d{1,5})?", re.ASCII)
 _MANIFEST_TYPES = {
     "application/vnd.oci.image.manifest.v1+json",
     "application/vnd.docker.distribution.manifest.v2+json",
@@ -41,15 +42,15 @@ def canonical_reference(reference: str) -> str:
     if not separator or not _TAG.fullmatch(tag):
         raise _invalid("an explicit ASCII image tag is required.")
     parts = name.split("/")
-    registry = "docker.io"
+    registry = _DEFAULT_REGISTRY
     first = parts[0]
     if len(parts) > 1 and ("." in first or ":" in first or first == "localhost"):
         registry = parts.pop(0)
         if not _REGISTRY.fullmatch(registry):
             raise _invalid("invalid image registry.")
     if registry == "index.docker.io":
-        registry = "docker.io"
-    if registry == "docker.io" and len(parts) == 1:
+        registry = _DEFAULT_REGISTRY
+    if registry == _DEFAULT_REGISTRY and len(parts) == 1:
         parts.insert(0, "library")
     if not all(_COMPONENT.fullmatch(part) for part in parts):
         raise _invalid("invalid image repository name.")
@@ -92,6 +93,29 @@ class Member:
     size: int
 
 
+def _parse_header(header: bytes) -> tarfile.TarInfo:
+    magic = header[257:265]
+    if magic != tarfile.POSIX_MAGIC and (
+        magic != tarfile.GNU_MAGIC or any(header[345:500])
+    ):
+        raise _invalid("unsupported tar header format.")
+    try:
+        return tarfile.TarInfo.frombuf(header, "utf-8", "strict")
+    except (tarfile.HeaderError, ValueError) as exc:
+        raise _invalid("invalid tar header (uncompressed tar required).") from exc
+
+
+def _validate_member(member: tarfile.TarInfo) -> None:
+    if member.type == tarfile.DIRTYPE:
+        if not _DIRECTORY.fullmatch(member.name) or member.size != 0:
+            raise _invalid("unsupported tar directory.")
+        return
+    if member.type not in (tarfile.REGTYPE, tarfile.AREGTYPE):
+        raise _invalid("links, special files and extended headers are unsupported.")
+    if not _FILE.fullmatch(member.name) or member.size < 0:
+        raise _invalid("unexpected tar member.")
+
+
 def _scan(stream: BinaryIO) -> dict[str, Member]:
     end = stream.seek(0, 2)
     stream.seek(0)
@@ -104,27 +128,14 @@ def _scan(stream: BinaryIO) -> dict[str, Member]:
             return files
         if len(seen) == MAX_MEMBERS or len(header) != BLOCK:
             raise _invalid("too many members or truncated tar header.")
-        magic = header[257:265]
-        if magic != tarfile.POSIX_MAGIC and (
-            magic != tarfile.GNU_MAGIC or any(header[345:500])
-        ):
-            raise _invalid("unsupported tar header format.")
-        try:
-            member = tarfile.TarInfo.frombuf(header, "utf-8", "strict")
-        except (tarfile.HeaderError, UnicodeError, ValueError) as exc:
-            raise _invalid("invalid tar header (uncompressed tar required).") from exc
+        member = _parse_header(header)
         name = member.name
         if name in seen:
             raise _invalid("duplicate tar member.")
         seen.add(name)
+        _validate_member(member)
         if member.type == tarfile.DIRTYPE:
-            if not _DIRECTORY.fullmatch(name) or member.size != 0:
-                raise _invalid("unsupported tar directory.")
             continue
-        if member.type not in (tarfile.REGTYPE, tarfile.AREGTYPE):
-            raise _invalid("links, special files and extended headers are unsupported.")
-        if not _FILE.fullmatch(name) or member.size < 0:
-            raise _invalid("unexpected tar member.")
         offset = stream.tell()
         next_header = offset + ((member.size + BLOCK - 1) // BLOCK) * BLOCK
         if next_header > end:
@@ -229,8 +240,8 @@ def _legacy_tags(metadata: Metadata) -> dict[str, ArchiveTag]:
         references = _array(entry.get("RepoTags"))
         if not references:
             raise _invalid("untagged images are unsupported.")
-        for value in references:
-            reference = _string(value)
+        for raw_reference in references:
+            reference = _string(raw_reference)
             canonical = canonical_reference(reference)
             if canonical in tags or len(tags) >= MAX_TAGS:
                 raise _invalid("duplicate image tag or too many tags.")
