@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v2.5.2 (2026-12-02)
+
+### Bug Fixes
+
+- **tls**: Support system certificate trust stores for private Forgejo registries
+  ([`5452e06`](https://github.com/Oxelio/forge-publish/commit/5452e06bd8c52ddb8178d4717b2b2a47e543dcd7))
+
+
 ## v2.5.1 (2026-12-02)
 
 ### Bug Fixes

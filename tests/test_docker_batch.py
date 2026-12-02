@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import Mock
 
+import certifi
 import pytest
 from click.testing import CliRunner
 from test_docker_archive import CONFIG_ID, SOURCE, make_files, pack
@@ -11,6 +12,7 @@ from forge_publish import cli
 from forge_publish.config import Config
 from forge_publish.errors import PackageError
 from forge_publish.publishers import docker, docker_batch
+from forge_publish.tls import TLSPolicy
 
 REGISTRY = "forge.example.com:8443"
 FIRST = f"{REGISTRY}/software/api:1.0"
@@ -308,3 +310,44 @@ def test_full_image_id_has_no_source_tag(config):
     publication = docker.plan(config, CONFIG_ID, "api", "1.0")
     image = docker_batch.PreparedImage(publication, CONFIG_ID)
     assert not image.reads()
+
+
+@pytest.mark.parametrize("insecure", [True, False])
+def test_manifest_tls_policy_reaches_every_remote_check(
+    config, manifest, daemon, monkeypatch, insecure
+):
+    _, _, _, token, remote, _ = daemon
+    load = Mock(return_value=config)
+    monkeypatch.setattr(cli, "load_config", load)
+    options = ["--insecure"] if insecure else ["--ca-bundle", certifi.where()]
+    result = CliRunner().invoke(
+        cli.main, [*options, "docker", "--manifest", str(manifest)]
+    )
+    assert result.exit_code == 0, result.output
+    assert token.call_count == 1
+    assert remote.call_count == 6
+    expected = TLSPolicy(
+        insecure=insecure,
+        ca_bundle=None if insecure else Path(certifi.where()),
+    )
+    assert config.tls == expected
+    assert all(call.args[0].tls == expected for call in remote.call_args_list)
+
+
+def test_manifest_conflicting_tls_options_do_not_load_config(manifest, monkeypatch):
+    load = Mock()
+    monkeypatch.setattr(cli, "load_config", load)
+    result = CliRunner().invoke(
+        cli.main,
+        [
+            "--insecure",
+            "docker",
+            "--manifest",
+            str(manifest),
+            "--ca-bundle",
+            certifi.where(),
+        ],
+    )
+    assert result.exit_code == 1
+    assert "mutually exclusive" in result.output
+    load.assert_not_called()

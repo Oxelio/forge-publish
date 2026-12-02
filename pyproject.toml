@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "forge-publish"
-version = "2.5.1"
+version = "2.5.2"
 description = "CLI for publishing packages to Forgejo package registries"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -15,8 +15,9 @@ dependencies = [
     "keyring>=25",
     "packaging>=24.2",
     "platformdirs>=4.3",
-    "requests>=2.31",
+    "requests>=2.32.5",
     "tomli-w>=1.0",
+    "truststore>=0.10.5",
     "zstandard>=0.23",
 ]
 

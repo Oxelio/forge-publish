@@ -1,15 +1,14 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
 import requests
 
 from .config import Config
 from .errors import ForgePublishError
+from .tls import TLSPolicy, create_session, request_failure_reason
 
 REQUEST_TIMEOUT = (10, 300)
-MAX_ERROR_MESSAGE_LENGTH = 500
 
 
 class ForgejoError(ForgePublishError):
@@ -21,11 +20,14 @@ class ForgejoClient:
         self,
         config: Config,
         *,
-        verify_tls: bool,
+        verify_tls: bool | None = None,
     ):
         self.config = config
-        self.verify_tls = verify_tls
-        self.session = requests.Session()
+        policy = (
+            config.tls if verify_tls is None else TLSPolicy(insecure=not verify_tls)
+        )
+        self.verify_tls = policy.verify
+        self.session = create_session()
 
         if config.token:
             self.session.auth = (
@@ -65,9 +67,13 @@ class ForgejoClient:
                     allow_redirects=False,
                 )
         except requests.RequestException as exc:
-            raise ForgejoError(f"HTTP request failed: {exc}") from exc
+            raise ForgejoError(
+                f"HTTP request failed: {request_failure_reason(exc)}"
+            ) from exc
         except OSError as exc:
-            raise ForgejoError(f"Unable to read file: {file}") from exc
+            raise ForgejoError(
+                "Unable to read package or configured TLS CA bundle."
+            ) from exc
 
         if 200 <= response.status_code < 300:
             return
@@ -98,7 +104,11 @@ class ForgejoClient:
                 allow_redirects=False,
             )
         except requests.RequestException as exc:
-            raise ForgejoError(f"HTTP request failed: {exc}") from exc
+            raise ForgejoError(
+                f"HTTP request failed: {request_failure_reason(exc)}"
+            ) from exc
+        except OSError as exc:
+            raise ForgejoError("Unable to read configured TLS CA bundle.") from exc
 
         if response.status_code == 404 and ignore_404:
             return
@@ -111,31 +121,7 @@ class ForgejoClient:
             raise ForgejoError("No Forgejo token configured.")
 
     @staticmethod
-    def _response_message(response: requests.Response) -> str:
-        message = ""
-
-        try:
-            payload: Any = response.json()
-        except ValueError:
-            payload = None
-
-        if isinstance(payload, dict):
-            for key in ("message", "error", "detail"):
-                value = payload.get(key)
-                if isinstance(value, str) and value.strip():
-                    message = value.strip()
-                    break
-
-        if not message:
-            message = response.text.strip()
-
-        if len(message) > MAX_ERROR_MESSAGE_LENGTH:
-            return message[:MAX_ERROR_MESSAGE_LENGTH] + "..."
-
-        return message
-
-    @classmethod
-    def _raise_error(cls, response: requests.Response) -> None:
+    def _raise_error(response: requests.Response) -> None:
         if 300 <= response.status_code < 400:
             raise ForgejoError(
                 f"HTTP {response.status_code}: Forgejo redirect refused. "
@@ -160,8 +146,5 @@ class ForgejoClient:
                 "Forgejo returned an error",
             )
 
-        message = cls._response_message(response)
-        if message:
-            reason += f": {message}"
-
+        # Remote bodies are untrusted and may contain authentication data.
         raise ForgejoError(f"HTTP {response.status_code}: {reason}")

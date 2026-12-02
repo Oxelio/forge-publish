@@ -1,15 +1,16 @@
 from pathlib import Path
 
+import certifi
 import pytest
 import requests
 
 from forge_publish.client import (
-    MAX_ERROR_MESSAGE_LENGTH,
     REQUEST_TIMEOUT,
     ForgejoClient,
     ForgejoError,
 )
 from forge_publish.config import Config
+from forge_publish.tls import TLSPolicy
 
 
 class FailingSession:
@@ -147,9 +148,17 @@ def test_upload_uses_timeout(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "error", [requests.ConnectionError, requests.Timeout, requests.exceptions.SSLError]
+    ("error", "message"),
+    [
+        (requests.ConnectionError, "Check registry connectivity and proxy settings"),
+        (requests.Timeout, "Request timed out"),
+        (
+            requests.exceptions.SSLError,
+            "TLS handshake or certificate validation failed",
+        ),
+    ],
 )
-def test_upload_reports_network_error(tmp_path: Path, error) -> None:
+def test_upload_reports_network_error(tmp_path: Path, error, message) -> None:
     package = tmp_path / "package.bin"
     package.write_bytes(b"data")
     client = _client()
@@ -157,7 +166,7 @@ def test_upload_reports_network_error(tmp_path: Path, error) -> None:
 
     with pytest.raises(
         ForgejoError,
-        match="HTTP request failed: connection failed",
+        match=f"HTTP request failed: {message}",
     ):
         client.upload(
             url="https://forge.example.com/upload",
@@ -218,13 +227,21 @@ def test_delete_ignores_404_when_requested() -> None:
 
 
 @pytest.mark.parametrize(
-    "error", [requests.ConnectionError, requests.Timeout, requests.exceptions.SSLError]
+    ("error", "message"),
+    [
+        (requests.ConnectionError, "Check registry connectivity and proxy settings"),
+        (requests.Timeout, "Request timed out"),
+        (
+            requests.exceptions.SSLError,
+            "TLS handshake or certificate validation failed",
+        ),
+    ],
 )
-def test_delete_reports_network_error(error) -> None:
+def test_delete_reports_network_error(error, message) -> None:
     client = _client()
     client.session = FailingDeleteSession(error)
 
-    with pytest.raises(ForgejoError, match="HTTP request failed: connection failed"):
+    with pytest.raises(ForgejoError, match=f"HTTP request failed: {message}"):
         client.delete(
             url="https://forge.example.com/package",
             dry_run=False,
@@ -302,35 +319,6 @@ def test_other_3xx_responses_give_canonical_url_guidance(status_code: int) -> No
 
 
 @pytest.mark.parametrize(
-    ("payload", "expected"),
-    [
-        ({"message": "message text"}, "message text"),
-        ({"error": "error text"}, "error text"),
-        ({"detail": "detail text"}, "detail text"),
-    ],
-)
-def test_response_message_reads_json_fields(
-    payload: dict[str, str],
-    expected: str,
-) -> None:
-    assert ForgejoClient._response_message(Response(payload=payload)) == expected
-
-
-def test_response_message_falls_back_to_text() -> None:
-    assert ForgejoClient._response_message(Response(text=" server error ")) == (
-        "server error"
-    )
-
-
-def test_response_message_truncates_long_messages() -> None:
-    message = "x" * (MAX_ERROR_MESSAGE_LENGTH + 10)
-
-    result = ForgejoClient._response_message(Response(payload={"message": message}))
-
-    assert result == "x" * MAX_ERROR_MESSAGE_LENGTH + "..."
-
-
-@pytest.mark.parametrize(
     ("status_code", "reason"),
     [
         (400, "invalid package or request"),
@@ -351,12 +339,29 @@ def test_raise_error_maps_status_codes(status_code: int, reason: str) -> None:
     assert str(exc_info.value) == f"HTTP {status_code}: {reason}"
 
 
-def test_raise_error_includes_server_message() -> None:
+def test_raise_error_does_not_echo_server_message() -> None:
     with pytest.raises(ForgejoError) as exc_info:
         ForgejoClient._raise_error(
-            Response(400, payload={"message": "invalid package name"})
+            Response(400, payload={"message": "credential-secret"})
         )
 
-    assert str(exc_info.value) == (
-        "HTTP 400: invalid package or request: invalid package name"
-    )
+    assert str(exc_info.value) == "HTTP 400: invalid package or request"
+
+
+@pytest.mark.parametrize("operation", ["upload", "delete"])
+def test_explicit_ca_bundle_used_for_http_operations(tmp_path, operation):
+    bundle = Path(certifi.where())
+    config = Config("https://forge.example.com", "software", "user", "secret")
+    config.tls = TLSPolicy(ca_bundle=bundle)
+    client = ForgejoClient(config)
+    session = Session()
+    client.session = session
+    url = "https://forge.example.com/package"
+    if operation == "upload":
+        package = tmp_path / "package.bin"
+        package.write_bytes(b"data")
+        client.upload(url, package, dry_run=False)
+    else:
+        client.delete(url, dry_run=False, ignore_404=False)
+    assert session.verify == str(bundle.resolve())
+    assert session.allow_redirects is False

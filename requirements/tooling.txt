@@ -96,6 +96,7 @@ sortedcontainers==2.4.0 ; python_full_version < '3.15' and (sys_platform == 'lin
 termcolor==3.3.0 ; python_full_version < '3.15' and (sys_platform == 'linux' or sys_platform == 'win32')
 tomli-w==1.2.0 ; python_full_version < '3.15' and (sys_platform == 'linux' or sys_platform == 'win32')
 tomlkit==0.15.2 ; python_full_version < '3.15' and (sys_platform == 'linux' or sys_platform == 'win32')
+truststore==0.10.5 ; python_full_version < '3.15' and (sys_platform == 'linux' or sys_platform == 'win32')
 typing-extensions==4.16.0 ; python_full_version < '3.15' and (sys_platform == 'linux' or sys_platform == 'win32')
 typing-inspection==0.4.5 ; python_full_version < '3.15' and (sys_platform == 'linux' or sys_platform == 'win32')
 tzdata==2026.6 ; python_full_version < '3.15' and (sys_platform == 'linux' or sys_platform == 'win32')

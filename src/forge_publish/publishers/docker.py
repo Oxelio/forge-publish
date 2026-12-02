@@ -19,6 +19,7 @@ import requests
 
 from ..config import TOKEN_ENV_VAR, Config
 from ..errors import PackageError
+from ..tls import create_session, request_failure_reason
 from . import docker_archive
 
 _COMPONENT = re.compile(r"[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*")
@@ -298,18 +299,25 @@ def _check_remote_tag(
         return request
 
     try:
-        with requests.get(
-            url,
-            auth=authenticate,
-            timeout=(10, 30),
-            verify=True,
-            allow_redirects=False,
-            stream=True,
-        ) as response:
+        with (
+            create_session() as session,
+            session.get(
+                url,
+                auth=authenticate,
+                timeout=(10, 30),
+                verify=config.tls.verify,
+                allow_redirects=False,
+                stream=True,
+            ) as response,
+        ):
             status = response.status_code
     except requests.RequestException as exc:
         raise PackageError(
-            "Forgejo tag check failed. Verify registry TLS and connectivity."
+            f"Forgejo tag check failed. {request_failure_reason(exc)}"
+        ) from exc
+    except OSError as exc:
+        raise PackageError(
+            "Forgejo tag check failed. Check the configured TLS CA bundle."
         ) from exc
     if status == 404:
         return

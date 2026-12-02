@@ -190,7 +190,7 @@ jobs:
             echo "Expected the untrusted Forgejo certificate to be rejected." >&2
             exit 1
           fi
-          grep -q 'CERTIFICATE_VERIFY_FAILED' "${RUNNER_TEMP}/untrusted-tls.log"
+          grep -q 'TLS handshake or certificate validation failed' "${RUNNER_TEMP}/untrusted-tls.log"
 
       - name: Publish Generic package with verified TLS
         env:
@@ -202,8 +202,46 @@ jobs:
             --package integration-generic \
             --version 1.0.0
 
+      - name: Verify system CA trust and reject hostname mismatch
+        run: |
+          unset REQUESTS_CA_BUNDLE CURL_CA_BUNDLE
+          forge-publish generic "${RUNNER_TEMP}/integration.bin" \
+            --package integration-system-trust \
+            --version 1.0.0
+
+          python - <<'PY'
+          import os
+
+          import requests
+
+          from forge_publish.tls import create_session
+
+          url = f"https://{os.environ['FORGEJO_BIND_IP']}:3000/api/v1/version"
+          bundle = os.path.join(os.environ["RUNNER_TEMP"], "forgejo", "cert.pem")
+          for verify in (True, bundle):
+              with create_session() as session:
+                  try:
+                      session.get(url, timeout=10, verify=verify)
+                  except requests.exceptions.SSLError:
+                      pass
+                  else:
+                      raise SystemExit("Expected TLS hostname mismatch to be rejected.")
+          PY
+
+      - name: Verify explicit CA precedence and conflicts
+        run: |
+          export REQUESTS_CA_BUNDLE="$(python -m certifi)"
+          forge-publish --ca-bundle "${RUNNER_TEMP}/forgejo/cert.pem" generic \
+            "${RUNNER_TEMP}/integration.bin" --package explicit-ca --version 1.0.0
+          if forge-publish --ca-bundle "${RUNNER_TEMP}/forgejo/cert.pem" generic \
+            "${RUNNER_TEMP}/integration.bin" --package conflict-ca --version 1.0.0 --insecure; then
+            echo "Expected conflicting TLS options to fail." >&2
+            exit 1
+          fi
+
       - name: Publish Generic package with explicit insecure opt-in
         run: |
+          export REQUESTS_CA_BUNDLE="$(python -m certifi)"
           forge-publish generic "${RUNNER_TEMP}/untrusted-tls.bin" \
             --package insecure-opt-in \
             --version 1.0.0 \
@@ -261,6 +299,8 @@ jobs:
           create_fixture "${RUNNER_TEMP}/npm-package-minimum" "1.0.1"
           create_fixture "${RUNNER_TEMP}/npm-package-opt-in" "1.0.2"
           create_fixture "${RUNNER_TEMP}/npm-package-invalid-auth" "1.0.3"
+          create_fixture "${RUNNER_TEMP}/npm-package-explicit-ca" "1.0.4"
+          create_fixture "${RUNNER_TEMP}/npm-package-insecure" "1.0.5"
           # Explicit consent must also override a restrictive project setting.
           printf 'ignore-scripts=true\n' >> "${RUNNER_TEMP}/npm-package-opt-in/.npmrc"
 
@@ -296,6 +336,13 @@ jobs:
           printf 'prepack\nprepare\npostpack\n' > "${RUNNER_TEMP}/expected-lifecycle.txt"
           diff "${RUNNER_TEMP}/expected-lifecycle.txt" \
             "${RUNNER_TEMP}/npm-package-opt-in/lifecycle-events.txt"
+
+      - name: Publish NPM with explicit CA and insecure opt-in
+        run: |
+          unset NODE_EXTRA_CA_CERTS
+          python .github/scripts/npm-integration.py "${RUNNER_TEMP}/npm-package-explicit-ca" \
+            --ca-bundle "${RUNNER_TEMP}/forgejo/cert.pem"
+          python .github/scripts/npm-integration.py "${RUNNER_TEMP}/npm-package-insecure" --insecure
 
       - name: Reject NPM authentication without leaking credentials
         env:
@@ -343,19 +390,16 @@ jobs:
             --build "${package_root}" \
             "${RUNNER_TEMP}/forge-publish-integration_1.0.0_all.deb"
 
-      - name: Publish Debian package with verified TLS
-        env:
-          REQUESTS_CA_BUNDLE: ${{ runner.temp }}/forgejo/cert.pem
+      - name: Publish Debian package with explicit CA
         run: |
-          forge-publish deb \
+          forge-publish --ca-bundle "${RUNNER_TEMP}/forgejo/cert.pem" deb \
             "${RUNNER_TEMP}/forge-publish-integration_1.0.0_all.deb" \
             --distribution integration \
             --component main
 
-      - name: Publish and pull Docker image with verified TLS
-        env:
-          REQUESTS_CA_BUNDLE: ${{ runner.temp }}/forgejo/cert.pem
+      - name: Publish and pull Docker image with system CA trust
         run: |
+          unset REQUESTS_CA_BUNDLE CURL_CA_BUNDLE
           registry=forgejo-ci.test:3000
           target="${registry}/integration/integration-docker:Release-1"
           printf 'forge-publish Docker integration\n' > "${RUNNER_TEMP}/image-content"
@@ -366,12 +410,29 @@ jobs:
             echo "Dry-run unexpectedly created a local tag." >&2
             exit 1
           fi
+          if REQUESTS_CA_BUNDLE="$(python -m certifi)" forge-publish docker forge-source:1.0.0 --package integration-docker --version Release-1 \
+            2> "${RUNNER_TEMP}/docker-untrusted-tls.log"; then
+            echo "Expected the Docker tag check to reject the untrusted certificate." >&2
+            exit 1
+          fi
+          grep -q 'TLS handshake or certificate validation failed' "${RUNNER_TEMP}/docker-untrusted-tls.log"
+          if docker image inspect "${target}" >/dev/null 2>&1; then
+            echo "Failed TLS preflight unexpectedly created a local tag." >&2
+            exit 1
+          fi
           forge-publish docker forge-source:1.0.0 --package integration-docker --version Release-1
           test "$(docker image inspect --format '{{.Id}}' "${target}")" = "${source_id}"
           if forge-publish docker forge-source:1.0.0 --package integration-docker --version Release-1; then
             echo "Expected existing remote version to be rejected." >&2
             exit 1
           fi
+          if forge-publish --insecure docker forge-source:1.0.0 --package integration-docker --version Release-1; then
+            echo "Insecure mode must not bypass remote collision protection." >&2
+            exit 1
+          fi
+          forge-publish --ca-bundle "${RUNNER_TEMP}/forgejo/cert.pem" docker forge-source:1.0.0 \
+            --package docker-explicit-ca --version 1.0.0
+          forge-publish --insecure docker forge-source:1.0.0 --package docker-insecure --version 1.0.0
           docker image rm "${target}" forge-source:1.0.0
           export DOCKER_CONFIG="$(mktemp -d)"
           trap 'rm -rf "${DOCKER_CONFIG}"' EXIT
@@ -432,8 +493,6 @@ jobs:
           test "$(docker image inspect --format '{{.Id}}' "${target}")" = "${source_id}"
 
       - name: Publish and retry a mixed Docker release manifest
-        env:
-          REQUESTS_CA_BUNDLE: ${{ runner.temp }}/forgejo/cert.pem
         run: |
           registry=forgejo-ci.test:3000
           folder="${RUNNER_TEMP}/batch release"
@@ -469,7 +528,14 @@ jobs:
           package = 'batch-broker'
           version = '3.0.0'
           EOF
-          forge-publish docker --manifest "${folder}/images.toml" --dry-run
+          export REQUESTS_CA_BUNDLE="$(python -m certifi)"
+          ca="${RUNNER_TEMP}/forgejo/cert.pem"
+          forge-publish --ca-bundle "${ca}" docker --manifest "${folder}/images.toml" --dry-run
+          if forge-publish docker --manifest "${folder}/images.toml" > "${folder}/untrusted.log" 2>&1; then
+            echo "Expected untrusted CA to prevent all publication." >&2
+            exit 1
+          fi
+          grep -F "TLS handshake or certificate validation failed" "${folder}/untrusted.log"
           for tag in "${api}" "${first}" "${second}" "${third}"; do
             if docker image inspect "${tag}" >/dev/null 2>&1; then
               echo "Dry-run unexpectedly created a tag." >&2
@@ -491,7 +557,7 @@ jobs:
           exec "${REAL_DOCKER}" "$@"
           EOF
           chmod +x "${folder}/shim/docker"
-          if PATH="${folder}/shim:${PATH}" forge-publish docker --manifest "${folder}/images.toml" \
+          if PATH="${folder}/shim:${PATH}" forge-publish --ca-bundle "${ca}" docker --manifest "${folder}/images.toml" \
             > "${folder}/partial.log" 2>&1; then
             echo "Expected the middle push to fail." >&2
             exit 1
@@ -519,8 +585,8 @@ jobs:
           version = '3.0.0'
           EOF
           forge-publish docker --manifest "${folder}/retry.toml" --dry-run
-          forge-publish docker --manifest "${folder}/retry.toml"
-          if forge-publish docker --manifest "${folder}/retry.toml"; then
+          forge-publish docker --manifest "${folder}/retry.toml" --ca-bundle "${ca}"
+          if forge-publish --insecure docker --manifest "${folder}/retry.toml"; then
             echo "Expected the existing remote versions to be refused." >&2
             exit 1
           fi
