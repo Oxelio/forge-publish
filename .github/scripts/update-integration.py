@@ -195,8 +195,10 @@ def verify_personal_and_user(root, env, install_env):
             "-E",
             "-P",
             "-c",
-            "import sysconfig; print(sysconfig.get_path('scripts', "
-            "scheme=sysconfig.get_preferred_scheme('user')))",
+            (
+                "import sysconfig; print(sysconfig.get_path('scripts', "
+                "scheme=sysconfig.get_preferred_scheme('user')))"
+            ),
         ],
         env=user_env,
         cwd=root,

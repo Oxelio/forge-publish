@@ -95,6 +95,7 @@ def worker(monkeypatch, tmp_path, kernel):
     api, _ = kernel
     launch = Mock()
     startup = Mock()
+    monkeypatch.setattr(handoff.sys, "platform", "win32")
     monkeypatch.setattr(
         handoff.subprocess, "STARTUPINFO", lambda: startup, raising=False
     )
@@ -152,7 +153,7 @@ def completion(monkeypatch, tmp_path):
     monkeypatch.setattr(handoff, "_wait_for_launcher", wait)
     monkeypatch.setattr(updater, "installation", lambda _: install)
     monkeypatch.setattr(updater, "select_release", lambda *_: Version("2.5"))
-    monkeypatch.setattr(updater, "_release_metadata", lambda: {})
+    monkeypatch.setattr(updater, "_release_metadata", dict)
     monkeypatch.setattr(updater, "perform_update", perform)
     return wait, perform, install
 
@@ -257,8 +258,21 @@ def test_parent_pid_snapshot_failure():
 def test_windows_api_prototypes(monkeypatch):
     api = Mock()
     loader = Mock(return_value=api)
+    monkeypatch.setattr(handoff.sys, "platform", "win32")
     monkeypatch.setattr(handoff.ctypes, "WinDLL", loader, raising=False)
     assert handoff._kernel32() is api
     loader.assert_called_once_with("kernel32", use_last_error=True)
     assert api.OpenProcess.restype == handoff.wintypes.HANDLE
     assert api.WaitForSingleObject.restype == handoff.wintypes.DWORD
+
+
+def test_windows_api_rejects_non_windows(monkeypatch):
+    monkeypatch.setattr(handoff.sys, "platform", "linux")
+    with pytest.raises(updater.UpdateError, match="requires Windows"):
+        handoff._kernel32()
+
+
+def test_windows_startup_rejects_non_windows(monkeypatch):
+    monkeypatch.setattr(handoff.sys, "platform", "linux")
+    with pytest.raises(updater.UpdateError, match="requires Windows"):
+        handoff._startup_info(123)

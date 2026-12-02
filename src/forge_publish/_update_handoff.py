@@ -40,7 +40,9 @@ class _ProcessEntry(ctypes.Structure):
 
 
 def _kernel32() -> Any:
-    kernel = getattr(ctypes, "WinDLL")("kernel32", use_last_error=True)
+    if sys.platform != "win32":
+        raise UpdateError("The Windows update worker requires Windows.")
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
     kernel.OpenProcess.restype = wintypes.HANDLE
     kernel.QueryFullProcessImageNameW.argtypes = [
@@ -137,6 +139,14 @@ def _wait_for_launcher(handle: int) -> None:
         kernel.CloseHandle(handle)
 
 
+def _startup_info(handle: int) -> tuple[Any, int]:
+    if sys.platform != "win32":
+        raise UpdateError("The Windows update worker requires Windows.")
+    startup = subprocess.STARTUPINFO()
+    startup.lpAttributeList = {"handle_list": [handle]}
+    return startup, subprocess.CREATE_NO_WINDOW
+
+
 def start(install: Installation, target: Version, env: dict[str, str]) -> None:
     if install.location is None:
         raise UpdateError("Cannot verify the installation scope. " + _FALLBACK)
@@ -144,8 +154,7 @@ def start(install: Installation, target: Version, env: dict[str, str]) -> None:
     handle = _launcher_handle(kernel)
     log_path: Path | None = None
     try:
-        startup = getattr(subprocess, "STARTUPINFO")()
-        startup.lpAttributeList = {"handle_list": [handle]}
+        startup, creationflags = _startup_info(handle)
         with tempfile.NamedTemporaryFile(
             prefix="forge-publish-update-", suffix=".log", delete=False
         ) as log:
@@ -171,7 +180,7 @@ def start(install: Installation, target: Version, env: dict[str, str]) -> None:
                 stderr=subprocess.STDOUT,
                 close_fds=True,
                 startupinfo=startup,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW"),
+                creationflags=creationflags,
             )
     except OSError as exc:
         if log_path is not None:
