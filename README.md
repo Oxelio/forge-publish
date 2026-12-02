@@ -78,6 +78,21 @@ Use `python -m pip install --upgrade forge-publish` and
 `python -m pip uninstall forge-publish` in that environment for upgrades/removal.
 Editable source installations are described in [Development](docs/development.md#setup).
 
+### Update
+
+```bash
+forge-publish update --check
+forge-publish update --dry-run
+forge-publish update
+```
+
+The command selects a newer compatible stable PyPI wheel and delegates to
+pipx or pip in a supported isolated environment. No Forgejo configuration
+is required. On Windows, if the running launcher may be locked, use the
+environment's Python interpreter with `-m forge_publish update` as indicated
+by the command, or run the original package manager manually.
+See [self-update security and limitations](docs/security.md#self-update).
+
 ## Quick start
 
 Configure the Forgejo instance:

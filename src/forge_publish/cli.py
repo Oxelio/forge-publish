@@ -4,6 +4,7 @@ from pathlib import Path
 
 import click
 
+from . import updater
 from .client import ForgejoClient
 from .config import configure, load_config
 from .errors import ForgePublishError
@@ -264,5 +265,20 @@ def docker_command(
                 dry_run=dry_run,
                 allow_existing_tag=allow_existing_tag,
             )
+    except ForgePublishError as exc:
+        raise click.ClickException(str(exc)) from exc
+
+
+@main.command("update")
+@click.option("--check", is_flag=True, help="Check for a newer stable release.")
+@click.option(
+    "--dry-run", is_flag=True, help="Show the planned update without installing."
+)
+def update_command(check: bool, dry_run: bool) -> None:
+    """Update an isolated PyPI installation of Forge Publish."""
+    if check and dry_run:
+        raise click.UsageError("Choose either --check or --dry-run.")
+    try:
+        updater.update(check=check, dry_run=dry_run)
     except ForgePublishError as exc:
         raise click.ClickException(str(exc)) from exc
