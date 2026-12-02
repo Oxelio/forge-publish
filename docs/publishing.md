@@ -103,7 +103,7 @@ a path prefix, and have a DNS name or IPv4 address with a dot or explicit port.
 The Docker CLI and a running local daemon are required, including for dry-run.
 The selected local Unix socket or Windows named-pipe endpoint is explicitly
 preserved, including Docker Desktop contexts. Remote TCP/SSH contexts, IPv6
-registry literals, batch manifests, image builds and explicit
+registry literals, image builds and explicit
 multi-platform publication are outside this command's scope.
 
 Docker checks the source image and any local destination tag before mutation.
@@ -171,6 +171,75 @@ publication, the registry is checked before load, the archive is streamed to
 `docker image load`, and every loaded tag is inspected against its expected
 image identity before the existing secure publication pipeline is invoked.
 A failed or partial load never triggers a push.
+
+### Release manifests
+
+A TOML manifest lists images in publication order. It may mix local images
+and uncompressed Docker save archives:
+
+```toml
+[[images]]
+source = 'app-api:1.4.0'
+package = 'app-api'
+version = '1.4.0'
+
+[[images]]
+archive = 'artifacts/renamed worker.tar'
+package = 'app-worker'
+version = '2.1.0'
+
+[[images]]
+archive = 'artifacts/broker.tar'
+source = 'broker-custom:1.0.0'
+package = 'app-broker'
+version = '1.0.0'
+```
+
+```bash
+forge-publish docker --manifest ./images.toml --dry-run
+forge-publish docker --manifest ./images.toml
+```
+
+The root contains only `[[images]]` tables, up to 32 entries in a 64 KiB
+UTF-8 TOML file. Each entry requires explicit `package` and `version`.
+Use `source` for a tagged local image or full image ID, `archive` for
+a Docker save archive, or both to select one embedded archive tag.
+Relative archive paths are resolved against the manifest's directory,
+not the current working directory. Use forward slashes for portable paths;
+TOML literal strings (single quotes) also accept native Windows backslashes.
+The registry, owner and token come exclusively from the standard CLI
+configuration. Unknown fields and mixed single-image CLI options are rejected.
+
+All inputs, local image identities, archive metadata, destination tags and
+cross-entry read/write tag conflicts are preflighted before credentials
+are resolved. Duplicate normalized destinations and overlapping archive
+tags are rejected, even when image IDs agree. Dry-run performs the same
+local validation but does not authenticate, check remote versions, load,
+tag or push.
+
+A real run checks all remote destinations before login or mutation and uses
+one temporary Docker credential directory and login for the release.
+Images are processed sequentially in manifest order, with fresh remote
+version checks and local source verification before each publication.
+A failed operation stops the release with a nonzero exit code and a
+summary of successful, failed and not-attempted entries. Digests are
+reported when returned by Docker. A failed push can still have uploaded
+content; verify the remote state before retrying.
+
+Publication is not atomic. Successful pushes are not rolled back; local
+tags and loaded images are retained. For a retry, inspect the daemon and
+remote registry, remove confirmed successful entries from the manifest,
+and replace already-loaded archive entries with their verified local
+source tags. Keep the explicit destination package and version unchanged.
+Run a new dry-run before retrying. Do not blanket-enable replacement:
+`--allow-existing-tag` applies to every entry and should only be used
+when replacement of all relevant existing versions is intentional.
+
+In CI, serialize jobs publishing to the same registry namespace or using
+the same Docker daemon. Supply `FORGE_PUBLISH_TOKEN` through the CI secret
+store, configure the registry and trusted certificates as described above,
+and use the manifest as a version-controlled release input. The manifest
+does not build images or execute commands.
 
 ## Dry-run
 

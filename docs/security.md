@@ -117,6 +117,23 @@ fails or the resulting tag identities disagree. Partial loading can leave
 images and tags behind; the CLI does not delete them automatically.
 
 
+## Docker release manifests
+
+Batch publication shares the single-image Docker source, TLS, tag and
+archive validation routines. Manifests have bounded size and entry count
+and reject unknown fields, implicit destinations and cross-entry tag
+conflicts. All local preflight checks precede token resolution.
+Archive streams remain open from inspection through loading; the original
+file signatures are checked again. All remote destinations are checked
+before mutation and checked again immediately before their corresponding
+publication. One temporary authenticated Docker configuration is cleaned
+up on success or error. The same daemon and registry are used throughout.
+
+A manifest is not a transaction: serialize daemon access and remote writers,
+use trusted stable files, and verify registry state after errors. No
+successful remote upload or local tag is deleted for rollback. The summary
+records the outcome observed by the CLI, not an atomic registry commit.
+
 ## Self-update
 
 Updates are explicit and use the public PyPI HTTPS index, not Forgejo.

@@ -8,7 +8,7 @@ from . import updater
 from .client import ForgejoClient
 from .config import configure, load_config
 from .errors import ForgePublishError
-from .publishers import deb, docker, generic, npm
+from .publishers import deb, docker, docker_batch, generic, npm
 
 
 def _create_client(
@@ -219,6 +219,11 @@ def npm_command(
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
     help="Load an uncompressed Docker save archive.",
 )
+@click.option(
+    "--manifest",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="Publish a release set from a TOML manifest.",
+)
 @click.option("--source", "archive_source", help="Select an embedded archive tag.")
 @click.option("--package", "package_name", help="Destination container package name.")
 @click.option("--version", help="Destination tag; defaults to an explicit source tag.")
@@ -231,13 +236,32 @@ def npm_command(
 def docker_command(
     source: str | None,
     archive: Path | None,
+    manifest: Path | None,
     archive_source: str | None,
     package_name: str | None,
     version: str | None,
     allow_existing_tag: bool,
     dry_run: bool,
 ):
-    """Publish a local Docker image or an image from a Docker save archive."""
+    """Publish a local Docker image, Docker save archive or release manifest."""
+    if manifest is not None:
+        if any(
+            value is not None
+            for value in (source, archive, archive_source, package_name, version)
+        ):
+            raise click.UsageError(
+                "--manifest cannot be combined with single-image arguments or options."
+            )
+        try:
+            docker_batch.publish(
+                load_config(require_token=False),
+                manifest,
+                dry_run=dry_run,
+                allow_existing_tag=allow_existing_tag,
+            )
+        except ForgePublishError as exc:
+            raise click.ClickException(str(exc)) from exc
+        return
     if archive is not None and source is not None:
         raise click.UsageError("Use either a positional image or --archive, not both.")
     if archive is None and (source is None or archive_source is not None):

@@ -8,6 +8,8 @@ import shutil
 import socket
 import subprocess
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
@@ -386,13 +388,10 @@ def _preflight_remote(
     return token
 
 
-def _push(
-    config: Config,
-    cli: DockerCLI,
-    publication: PublishPlan,
-    image_id: str,
-    token: str,
-) -> None:
+@contextmanager
+def _authenticated_cli(
+    config: Config, cli: DockerCLI, authority: str, token: str
+) -> Iterator[DockerCLI]:
     try:
         with tempfile.TemporaryDirectory(prefix="forge-publish-docker-") as directory:
             isolated = _isolated_cli(cli, Path(directory))
@@ -401,30 +400,42 @@ def _push(
                     "login",
                     f"--username={config.username}",
                     "--password-stdin",
-                    publication.authority,
+                    authority,
                 ],
                 operation="login",
                 password=token,
             )
-            if not _target_exists(isolated, publication.target, image_id):
-                isolated.run(
-                    ["image", "tag", image_id, publication.target],
-                    operation="tag",
-                )
-            if _image_id(isolated, publication.target) != image_id:
-                raise PackageError("Destination image changed before publication.")
-            output = isolated.run(
-                ["image", "push", publication.target],
-                operation="push",
-            )
+            yield isolated
     except OSError as exc:
         raise PackageError(
             "Unable to create, use or clean temporary Docker files."
         ) from exc
 
+
+def _push_image(cli: DockerCLI, publication: PublishPlan, image_id: str) -> str | None:
+    if not _target_exists(cli, publication.target, image_id):
+        cli.run(
+            ["image", "tag", image_id, publication.target],
+            operation="tag",
+        )
+    if _image_id(cli, publication.target) != image_id:
+        raise PackageError("Destination image changed before publication.")
+    output = cli.run(["image", "push", publication.target], operation="push")
     digest = _DIGEST.search(output)
+    return digest.group(1) if digest is not None else None
+
+
+def _push(
+    config: Config,
+    cli: DockerCLI,
+    publication: PublishPlan,
+    image_id: str,
+    token: str,
+) -> None:
+    with _authenticated_cli(config, cli, publication.authority, token) as isolated:
+        digest = _push_image(isolated, publication, image_id)
     if digest is not None:
-        print(f"Digest : {digest.group(1)}")
+        print(f"Digest : {digest}")
     print(f"Published successfully: {publication.target}")
 
 

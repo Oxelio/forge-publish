@@ -183,20 +183,21 @@ def _prompt_token() -> str:
     return token
 
 
-def load_config(*, require_token: bool) -> Config:
-    data = _read_config_data()
-    config = _build_config(data)
-
-    if not require_token:
-        return config
-
+def resolve_token(config: Config) -> str:
+    """Resolve credentials only when an authenticated operation is needed."""
     token = os.environ.get(TOKEN_ENV_VAR)
     if not token:
         token = _get_keyring_token(config)
     if not token:
         token = _prompt_token()
 
-    config.token = token
+    return token
+
+
+def load_config(*, require_token: bool) -> Config:
+    config = _build_config(_read_config_data())
+    if require_token:
+        config.token = resolve_token(config)
     return config
 
 

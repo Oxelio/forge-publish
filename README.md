@@ -148,6 +148,13 @@ Publish an image from an uncompressed Docker save archive:
 forge-publish docker --archive ./release.tar --package app-api --version 1.4.0
 ```
 
+Publish a release set of local images and Docker save archives:
+
+```bash
+forge-publish docker --manifest ./images.toml --dry-run
+forge-publish docker --manifest ./images.toml
+```
+
 See [Docker publishing](docs/publishing.md#docker) for TLS prerequisites, context support and tag replacement policy.
 
 All publishing commands support `--dry-run`.
