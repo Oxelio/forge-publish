@@ -5,12 +5,12 @@ from unittest.mock import Mock
 
 import pytest
 from click.testing import CliRunner
+from test_docker_archive import CONFIG_ID, SOURCE, make_files, pack
 
 from forge_publish import cli
 from forge_publish.config import Config
 from forge_publish.errors import PackageError
 from forge_publish.publishers import docker, docker_batch
-from test_docker_archive import CONFIG_ID, SOURCE, make_files, pack
 
 REGISTRY = "forge.example.com:8443"
 FIRST = f"{REGISTRY}/software/api:1.0"
