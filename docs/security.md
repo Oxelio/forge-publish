@@ -126,10 +126,18 @@ the installation. It verifies the installed distribution version in a
 fresh Python process before reporting success. Check and dry-run do not
 install packages or create an update constraint file.
 
-Only standard isolated pipx environments using the pip backend and pip
-virtual environments are supported. Editable, direct-URL, externally
-managed, pinned or otherwise ambiguous installations, known private-index
-or custom trust configurations are refused. Indexed pip installations do
+Version checks do not require a supported installation manager or write
+access. Mutation and update dry-runs require a verified standard pipx
+(pip backend), isolated pip virtual environment, personal base Python
+installation under the user's home, or an existing standard user-site
+installation. The original scope is preserved: only the user-site case
+uses `--user`. User-site paths must be enabled and personal; custom
+PYTHONUSERBASE paths and externally managed Python (including the PEP 668
+marker) are refused. Personal base Python and site-package directories must
+be writable and inside the user's home; on POSIX they must be owned by the
+non-root user. This is a conservative location check, not an ACL audit.
+Editable, direct-URL, pinned, multiple or ambiguous installations, known
+private-index or custom trust configurations are refused for mutation. Indexed pip installations do
 not record their historical index; only use the command for installations
 known to originate from public PyPI. Use your original manager for all
 other installations. Package availability and yank status may change
@@ -144,8 +152,14 @@ installation and dependency resolution; this is not a transactional
 rollback mechanism. Trusted local interpreters, package managers and
 user directories are prerequisites.
 
-On Windows the running executable may be locked. A launcher invocation
-that requires an update is refused before installation; use the explicit
-Python module invocation printed by the command in a new terminal, or
-use pipx/pip manually. Checks and dry-runs remain available from the
-launcher. No detached updater or administrator escalation is used.
+On Windows the running executable may be locked. A verified launcher
+invocation creates a worker using the active interpreter and a restricted
+environment. An inherited process handle identifies the exact launcher
+process without relying on PID reuse; the worker waits for exit, revalidates
+the installation scope, installed version and selected release, then runs
+the package manager. The initial command reports only that the worker
+started, not that installation succeeded. Read the displayed temporary
+status log for the final success/failure; the file contains no token and can
+be deleted after completion. A failed identity check or wait does not update
+packages. The direct Python module invocation remains synchronous. No
+administrator escalation is used. Do not run multiple updates concurrently.

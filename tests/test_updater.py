@@ -79,6 +79,7 @@ def installed_environment(tmp_path, monkeypatch):
     dist.locate_file.return_value = prefix
     dist.read_text.side_effect = lambda name: "pip" if name == "INSTALLER" else None
     monkeypatch.setattr(updater, "distribution", lambda _: dist)
+    monkeypatch.setattr(updater, "distributions", lambda **_: [dist])
     monkeypatch.setattr(updater.sys, "prefix", str(prefix))
     monkeypatch.setattr(updater.sys, "base_prefix", str(tmp_path / "base"))
     monkeypatch.setattr(updater.sys, "executable", str(prefix / "python"))
@@ -101,6 +102,8 @@ def test_unsupported_installation(installed_environment, monkeypatch, case):
     prefix, dist, _ = installed_environment
     if case == "system":
         monkeypatch.setattr(updater.sys, "base_prefix", str(prefix))
+        monkeypatch.setattr(updater, "_personal_directory", lambda _: False)
+        monkeypatch.setattr(updater.sysconfig, "get_path", lambda _: str(prefix))
     elif case == "direct":
         dist.read_text.side_effect = lambda name: (
             '{"url": "file:///local"}' if name == "direct_url.json" else "pip"
@@ -177,6 +180,7 @@ def test_pipx_mismatched_environment(tmp_path, monkeypatch):
 def update_environment(monkeypatch):
     install = updater.Installation(Version("2.4"), "pip", "python")
     monkeypatch.setattr(updater, "installation", lambda _: install)
+    monkeypatch.setattr(updater, "_installed_version", lambda: install.version)
     monkeypatch.setattr(
         updater, "_release_metadata", lambda: {"releases": {"2.5": [wheel("2.5")]}}
     )
@@ -233,12 +237,16 @@ def test_upgrade_exact_version(update_environment, monkeypatch, manager, capsys)
     assert not Path(run.call_args.args[1]["PIP_CONSTRAINT"]).exists()
 
 
-def test_windows_launcher_safe_refusal(update_environment, monkeypatch):
+def test_windows_launcher_handoff(update_environment, monkeypatch):
+    from forge_publish import _update_handoff
+
     run, verify = update_environment
+    start = Mock()
+    monkeypatch.setattr(_update_handoff, "start", start)
     monkeypatch.setattr(updater.sys, "platform", "win32")
     monkeypatch.setattr(updater.sys, "argv", ["forge-publish.exe"])
-    with pytest.raises(updater.UpdateError, match="Windows may lock"):
-        updater.update(check=False, dry_run=False)
+    updater.update(check=False, dry_run=False)
+    start.assert_called_once()
     run.assert_not_called()
     verify.assert_not_called()
 
@@ -334,3 +342,114 @@ def test_pypi_network_failure(monkeypatch):
     with pytest.raises(updater.UpdateError, match="verified HTTPS") as exc:
         updater._release_metadata()
     assert "secret" not in str(exc.value)
+
+
+def test_check_independent_of_installation_manager(update_environment, monkeypatch):
+    unsupported = Mock(side_effect=updater.UpdateError("unsupported installation"))
+    monkeypatch.setattr(updater, "installation", unsupported)
+    result = CliRunner().invoke(cli.main, ["update", "--check"])
+    assert result.exit_code == 0, result.output
+    assert "Available : 2.5" in result.output
+    unsupported.assert_not_called()
+
+
+def test_detect_personal_installation(installed_environment, monkeypatch):
+    prefix, dist, _ = installed_environment
+    location = prefix / "site-packages"
+    dist.locate_file.return_value = location
+    monkeypatch.setattr(updater.sys, "base_prefix", str(prefix))
+    monkeypatch.setattr(updater.sysconfig, "get_path", lambda _: str(prefix))
+    monkeypatch.setattr(
+        updater.sysconfig,
+        "get_paths",
+        lambda: {"purelib": str(location), "platlib": str(location)},
+    )
+    monkeypatch.setattr(updater, "_personal_directory", lambda _: True)
+    monkeypatch.delenv("PYTHONUSERBASE", raising=False)
+    install = updater.installation({})
+    assert install.scope == "personal"
+    assert install.location == location.resolve()
+    command = updater._command(install, Version("2.5"))
+    assert "--no-user" in command
+    assert "-I" in command
+
+
+def test_detect_user_installation(installed_environment, monkeypatch):
+    prefix, dist, _ = installed_environment
+    location = prefix.parent / "user-site"
+    dist.locate_file.return_value = location
+    monkeypatch.setattr(updater.sys, "base_prefix", str(prefix))
+    monkeypatch.setattr(updater.sysconfig, "get_path", lambda _: str(prefix))
+    monkeypatch.setattr(updater.site, "getusersitepackages", lambda: str(location))
+    monkeypatch.setattr(updater.site, "ENABLE_USER_SITE", True)
+    monkeypatch.setattr(updater, "_personal_directory", lambda _: True)
+    monkeypatch.delenv("PYTHONUSERBASE", raising=False)
+    install = updater.installation({})
+    assert install.scope == "user"
+    assert install.location == location.resolve()
+    command = updater._command(install, Version("2.5"))
+    assert "--user" in command
+    assert "-E" in command
+    assert "-P" in command
+    assert "-I" not in command
+
+
+def test_refuse_externally_managed_python(installed_environment, monkeypatch):
+    prefix, _, run = installed_environment
+    monkeypatch.setattr(updater.sys, "base_prefix", str(prefix))
+    monkeypatch.setattr(updater.sysconfig, "get_path", lambda _: str(prefix))
+    (prefix / "EXTERNALLY-MANAGED").touch()
+    with pytest.raises(updater.UpdateError, match="externally managed"):
+        updater.installation({})
+    run.assert_not_called()
+
+
+def test_refuse_duplicate_installations(installed_environment, monkeypatch):
+    prefix, dist, run = installed_environment
+    other = Mock()
+    other.locate_file.return_value = prefix.parent
+    monkeypatch.setattr(updater, "distributions", lambda **_: [dist, other])
+    with pytest.raises(updater.UpdateError, match="ambiguous"):
+        updater.installation({})
+    run.assert_not_called()
+
+
+def test_refuse_custom_user_site(installed_environment, monkeypatch):
+    prefix, _, run = installed_environment
+    monkeypatch.setattr(updater.sys, "base_prefix", str(prefix))
+    monkeypatch.setattr(updater.sysconfig, "get_path", lambda _: str(prefix))
+    monkeypatch.setenv("PYTHONUSERBASE", str(prefix))
+    with pytest.raises(updater.UpdateError, match="Custom Python user-site"):
+        updater.installation({})
+    run.assert_not_called()
+
+
+def test_verify_installation_scope(tmp_path, monkeypatch):
+    location = tmp_path / "site-packages"
+    install = updater.Installation(Version("2.4"), "pip", "python", "user", location)
+    run = Mock(return_value=f"2.5.0\n{location}")
+    monkeypatch.setattr(updater, "_run", run)
+    updater._verify_version(Version("2.5"), {}, install)
+    assert "-P" in run.call_args.args[0]
+    run.return_value = f"2.5.0\n{tmp_path}"
+    with pytest.raises(updater.UpdateError, match="did not install"):
+        updater._verify_version(Version("2.5"), {}, install)
+
+
+def test_refuse_non_newer_update(update_environment):
+    run, verify = update_environment
+    install = updater.Installation(Version("2.5"), "pip", "python")
+    target = Version("2.4")
+    with pytest.raises(updater.UpdateError, match="not newer"):
+        updater.perform_update(install, target, {})
+    run.assert_not_called()
+    verify.assert_not_called()
+
+
+def test_personal_directory(tmp_path, monkeypatch):
+    monkeypatch.setattr(updater.Path, "home", lambda: tmp_path)
+    assert not updater._personal_directory(tmp_path.parent)
+    missing = tmp_path / "missing"
+    assert not updater._personal_directory(missing)
+    monkeypatch.setattr(updater.os, "access", lambda *_: False)
+    assert not updater._personal_directory(tmp_path)
