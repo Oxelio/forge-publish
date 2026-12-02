@@ -2,6 +2,90 @@
 
 <!-- version list -->
 
+## v2.4.0 (2026-12-02)
+
+### Chores
+
+- **deps**: Align uv 0.13.1 generator and tooling constraints
+  ([#82](https://github.com/Oxelio/forge-publish/pull/82),
+  [`c183546`](https://github.com/Oxelio/forge-publish/commit/c183546c10fcf136449ee8a00685fb9f230b69e2))
+
+- **deps**: Bump actions/setup-node from 7.0.0 to 7.1.0
+  ([#81](https://github.com/Oxelio/forge-publish/pull/81),
+  [`acc34f1`](https://github.com/Oxelio/forge-publish/commit/acc34f161a5ae2db29256309c1f1d4dc633add90))
+
+- **deps**: Bump actions/upload-artifact from 7.0.1 to 7.0.2
+  ([#79](https://github.com/Oxelio/forge-publish/pull/79),
+  [`63f3136`](https://github.com/Oxelio/forge-publish/commit/63f3136548a71942f25ac3932a9cd2c83f99263f))
+
+### Continuous Integration
+
+- Bump actions/create-github-app-token from 3.2.0 to 3.3.0
+  ([#80](https://github.com/Oxelio/forge-publish/pull/80),
+  [`aa7da82`](https://github.com/Oxelio/forge-publish/commit/aa7da82294ffb9507fa564bbdc2bcc82e51d5287))
+
+- Bump actions/create-github-app-token from 3.3.0 to 3.4.0
+  ([#94](https://github.com/Oxelio/forge-publish/pull/94),
+  [`94ddb97`](https://github.com/Oxelio/forge-publish/commit/94ddb9789c3b4ba8334d5796df2e3dd8b43a2bce))
+
+- Bump actions/dependency-review-action from 5.0.0 to 5.0.1
+  ([#95](https://github.com/Oxelio/forge-publish/pull/95),
+  [`f3d258d`](https://github.com/Oxelio/forge-publish/commit/f3d258df77449cc063b47ee64938a54271bbc707))
+
+- Bump actions/setup-python from 7.0.0 to 7.1.0
+  ([#86](https://github.com/Oxelio/forge-publish/pull/86),
+  [`12cf619`](https://github.com/Oxelio/forge-publish/commit/12cf619aaeab5bdab8d8cd269ade98bcd6152d11))
+
+- Bump pypa/gh-action-pypi-publish from 1.14.2 to 1.14.3
+  ([#85](https://github.com/Oxelio/forge-publish/pull/85),
+  [`696c96e`](https://github.com/Oxelio/forge-publish/commit/696c96e64889defce54dfbc6c25c89987c360546))
+
+- Bump SonarSource/sonarqube-scan-action from 7.0.0 to 8.3.0
+  ([#76](https://github.com/Oxelio/forge-publish/pull/76),
+  [`79d1dc7`](https://github.com/Oxelio/forge-publish/commit/79d1dc7b2583fce1b7015cf6ad00874e4c79729c))
+
+- Bump SonarSource/sonarqube-scan-action from 8.3.0 to 8.5.0
+  ([#92](https://github.com/Oxelio/forge-publish/pull/92),
+  [`f5e740f`](https://github.com/Oxelio/forge-publish/commit/f5e740fe5ad48389cd8a87390905b3e0c471328d))
+
+- Bump the python-tooling group across 1 directory with 13 updates
+  ([#93](https://github.com/Oxelio/forge-publish/pull/93),
+  [`25ec429`](https://github.com/Oxelio/forge-publish/commit/25ec4298e275961efa8c2d03b9b6dfdc625a4c87))
+
+- Bump the python-tooling group with 2 updates
+  ([#96](https://github.com/Oxelio/forge-publish/pull/96),
+  [`3651176`](https://github.com/Oxelio/forge-publish/commit/365117665e07d443c07631b2fbf6e2a4a26249e2))
+
+- Enforce Sonar in quality checks ([#74](https://github.com/Oxelio/forge-publish/pull/74),
+  [`c23e564`](https://github.com/Oxelio/forge-publish/commit/c23e5649d1d71046317715173bdc08c49f801e05))
+
+- Keep official Dependabot Sonar checks secret-free
+  ([#83](https://github.com/Oxelio/forge-publish/pull/83),
+  [`0c82cd7`](https://github.com/Oxelio/forge-publish/commit/0c82cd7c4dbbb646bce03865e106ef685aed2b52))
+
+- Prepare non-blocking SonarQube Cloud analysis
+  ([#73](https://github.com/Oxelio/forge-publish/pull/73),
+  [`77deec0`](https://github.com/Oxelio/forge-publish/commit/77deec02babf997b9ba6f0afeed915f69944431d))
+
+- Update Python tooling dependencies ([#87](https://github.com/Oxelio/forge-publish/pull/87),
+  [`fc109e0`](https://github.com/Oxelio/forge-publish/commit/fc109e0bb7734d59c445f811de02f99e5adbc17e))
+
+- Validate coverage artifact downloads with v8.0.2
+  ([#78](https://github.com/Oxelio/forge-publish/pull/78),
+  [`da95f59`](https://github.com/Oxelio/forge-publish/commit/da95f59c638c43ea256095622ba5ec1f12d79647))
+
+### Documentation
+
+- **readme**: Add live project health badges
+  ([#75](https://github.com/Oxelio/forge-publish/pull/75),
+  [`28e8612`](https://github.com/Oxelio/forge-publish/commit/28e86125c5de7023d08770381e5974d9cd8c3845))
+
+### Features
+
+- **docker**: Publish local images to Forgejo
+  ([`0147947`](https://github.com/Oxelio/forge-publish/commit/0147947ef2f4597ad05dd80c6bcbbed20c2b1215))
+
+
 ## v2.3.0 (2026-10-06)
 
 ### Continuous Integration
