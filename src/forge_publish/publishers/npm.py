@@ -92,6 +92,9 @@ def _sanitize_npm_environment(
         if normalized_key.startswith("npm_config_"):
             continue
 
+        if normalized_key == "node_tls_reject_unauthorized":
+            continue
+
         sanitized[key] = value
 
     return sanitized
@@ -198,6 +201,7 @@ def publish(
         "--ignore-scripts=false" if allow_pack_scripts else "--ignore-scripts"
     )
 
+    tls_options = client.config.tls.npm_options()
     if dry_run:
         print()
         print("DRY RUN")
@@ -207,7 +211,7 @@ def publish(
         )
         print(
             f"npm publish <packed .tgz> --registry={registry} "
-            "--userconfig=<temporary .npmrc> --strict-ssl=true --ignore-scripts"
+            f"--userconfig=<temporary .npmrc> {' '.join(tls_options)} --ignore-scripts"
         )
         return
 
@@ -266,7 +270,7 @@ def publish(
                     str(archives[0]),
                     f"--registry={registry}",
                     f"--userconfig={npmrc}",
-                    "--strict-ssl=true",
+                    *tls_options,
                     "--ignore-scripts",
                 ],
                 cwd=temporary_path,

@@ -217,17 +217,31 @@ jobs:
           from forge_publish.tls import create_session
 
           url = f"https://{os.environ['FORGEJO_BIND_IP']}:3000/api/v1/version"
-          with create_session() as session:
-              try:
-                  session.get(url, timeout=10)
-              except requests.exceptions.SSLError:
-                  pass
-              else:
-                  raise SystemExit("Expected TLS hostname mismatch to be rejected.")
+          bundle = os.path.join(os.environ["RUNNER_TEMP"], "forgejo", "cert.pem")
+          for verify in (True, bundle):
+              with create_session() as session:
+                  try:
+                      session.get(url, timeout=10, verify=verify)
+                  except requests.exceptions.SSLError:
+                      pass
+                  else:
+                      raise SystemExit("Expected TLS hostname mismatch to be rejected.")
           PY
+
+      - name: Verify explicit CA precedence and conflicts
+        run: |
+          export REQUESTS_CA_BUNDLE="$(python -m certifi)"
+          forge-publish --ca-bundle "${RUNNER_TEMP}/forgejo/cert.pem" generic \
+            "${RUNNER_TEMP}/integration.bin" --package explicit-ca --version 1.0.0
+          if forge-publish --ca-bundle "${RUNNER_TEMP}/forgejo/cert.pem" generic \
+            "${RUNNER_TEMP}/integration.bin" --package conflict-ca --version 1.0.0 --insecure; then
+            echo "Expected conflicting TLS options to fail." >&2
+            exit 1
+          fi
 
       - name: Publish Generic package with explicit insecure opt-in
         run: |
+          export REQUESTS_CA_BUNDLE="$(python -m certifi)"
           forge-publish generic "${RUNNER_TEMP}/untrusted-tls.bin" \
             --package insecure-opt-in \
             --version 1.0.0 \
@@ -285,6 +299,8 @@ jobs:
           create_fixture "${RUNNER_TEMP}/npm-package-minimum" "1.0.1"
           create_fixture "${RUNNER_TEMP}/npm-package-opt-in" "1.0.2"
           create_fixture "${RUNNER_TEMP}/npm-package-invalid-auth" "1.0.3"
+          create_fixture "${RUNNER_TEMP}/npm-package-explicit-ca" "1.0.4"
+          create_fixture "${RUNNER_TEMP}/npm-package-insecure" "1.0.5"
           # Explicit consent must also override a restrictive project setting.
           printf 'ignore-scripts=true\n' >> "${RUNNER_TEMP}/npm-package-opt-in/.npmrc"
 
@@ -320,6 +336,13 @@ jobs:
           printf 'prepack\nprepare\npostpack\n' > "${RUNNER_TEMP}/expected-lifecycle.txt"
           diff "${RUNNER_TEMP}/expected-lifecycle.txt" \
             "${RUNNER_TEMP}/npm-package-opt-in/lifecycle-events.txt"
+
+      - name: Publish NPM with explicit CA and insecure opt-in
+        run: |
+          unset NODE_EXTRA_CA_CERTS
+          python .github/scripts/npm-integration.py "${RUNNER_TEMP}/npm-package-explicit-ca" \
+            --ca-bundle "${RUNNER_TEMP}/forgejo/cert.pem"
+          python .github/scripts/npm-integration.py "${RUNNER_TEMP}/npm-package-insecure" --insecure
 
       - name: Reject NPM authentication without leaking credentials
         env:
@@ -367,11 +390,9 @@ jobs:
             --build "${package_root}" \
             "${RUNNER_TEMP}/forge-publish-integration_1.0.0_all.deb"
 
-      - name: Publish Debian package with verified TLS
-        env:
-          REQUESTS_CA_BUNDLE: ${{ runner.temp }}/forgejo/cert.pem
+      - name: Publish Debian package with explicit CA
         run: |
-          forge-publish deb \
+          forge-publish --ca-bundle "${RUNNER_TEMP}/forgejo/cert.pem" deb \
             "${RUNNER_TEMP}/forge-publish-integration_1.0.0_all.deb" \
             --distribution integration \
             --component main
@@ -405,6 +426,13 @@ jobs:
             echo "Expected existing remote version to be rejected." >&2
             exit 1
           fi
+          if forge-publish --insecure docker forge-source:1.0.0 --package integration-docker --version Release-1; then
+            echo "Insecure mode must not bypass remote collision protection." >&2
+            exit 1
+          fi
+          forge-publish --ca-bundle "${RUNNER_TEMP}/forgejo/cert.pem" docker forge-source:1.0.0 \
+            --package docker-explicit-ca --version 1.0.0
+          forge-publish --insecure docker forge-source:1.0.0 --package docker-insecure --version 1.0.0
           docker image rm "${target}" forge-source:1.0.0
           export DOCKER_CONFIG="$(mktemp -d)"
           trap 'rm -rf "${DOCKER_CONFIG}"' EXIT
@@ -463,6 +491,116 @@ jobs:
           printf '%s\n' "${FORGE_PUBLISH_TOKEN}" | docker login --username integration --password-stdin "${registry}"
           docker pull "${target}"
           test "$(docker image inspect --format '{{.Id}}' "${target}")" = "${source_id}"
+
+      - name: Publish and retry a mixed Docker release manifest
+        run: |
+          registry=forgejo-ci.test:3000
+          folder="${RUNNER_TEMP}/batch release"
+          mkdir -p "${folder}/artifacts"
+          api=forge-batch-api:1.4.0
+          worker=forge-batch-worker:2.1.0
+          broker=forge-batch-broker:3.0.0
+          first="${registry}/integration/batch-api:1.4.0"
+          second="${registry}/integration/batch-worker:2.1.0"
+          third="${registry}/integration/batch-broker:3.0.0"
+          for source in "${api}" "${worker}" "${broker}"; do
+            printf '%s\n' "${source}" > "${folder}/content"
+            tar -C "${folder}" -cf - content | docker import - "${source}"
+          done
+          api_id="$(docker image inspect --format '{{.Id}}' "${api}")"
+          worker_id="$(docker image inspect --format '{{.Id}}' "${worker}")"
+          broker_id="$(docker image inspect --format '{{.Id}}' "${broker}")"
+          docker save -o "${folder}/artifacts/renamed api.tar" "${api}"
+          docker image rm "${api}"
+          cat > "${folder}/images.toml" <<'EOF'
+          [[images]]
+          archive = 'artifacts/renamed api.tar'
+          package = 'batch-api'
+          version = '1.4.0'
+
+          [[images]]
+          source = 'forge-batch-worker:2.1.0'
+          package = 'batch-worker'
+          version = '2.1.0'
+
+          [[images]]
+          source = 'forge-batch-broker:3.0.0'
+          package = 'batch-broker'
+          version = '3.0.0'
+          EOF
+          export REQUESTS_CA_BUNDLE="$(python -m certifi)"
+          ca="${RUNNER_TEMP}/forgejo/cert.pem"
+          forge-publish --ca-bundle "${ca}" docker --manifest "${folder}/images.toml" --dry-run
+          if forge-publish docker --manifest "${folder}/images.toml" > "${folder}/untrusted.log" 2>&1; then
+            echo "Expected untrusted CA to prevent all publication." >&2
+            exit 1
+          fi
+          grep -F "TLS handshake or certificate validation failed" "${folder}/untrusted.log"
+          for tag in "${api}" "${first}" "${second}" "${third}"; do
+            if docker image inspect "${tag}" >/dev/null 2>&1; then
+              echo "Dry-run unexpectedly created a tag." >&2
+              exit 1
+            fi
+          done
+          # Fail just the middle push while retaining real Docker/Forgejo for
+          # every other operation. This test-only shim never receives the token
+          # in its arguments or environment.
+          export REAL_DOCKER="$(command -v docker)"
+          export FAILED_TARGET="${second}"
+          mkdir "${folder}/shim"
+          cat > "${folder}/shim/docker" <<'EOF'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          if [[ "$*" == *" image push ${FAILED_TARGET}" ]]; then
+            exit 27
+          fi
+          exec "${REAL_DOCKER}" "$@"
+          EOF
+          chmod +x "${folder}/shim/docker"
+          if PATH="${folder}/shim:${PATH}" forge-publish --ca-bundle "${ca}" docker --manifest "${folder}/images.toml" \
+            > "${folder}/partial.log" 2>&1; then
+            echo "Expected the middle push to fail." >&2
+            exit 1
+          fi
+          cat "${folder}/partial.log"
+          grep -F "success: ${first}" "${folder}/partial.log"
+          grep -F "failed: ${second}" "${folder}/partial.log"
+          grep -F "not attempted: ${third}" "${folder}/partial.log"
+          test "$(docker image inspect --format '{{.Id}}' "${api}")" = "${api_id}"
+          if docker image inspect "${third}" >/dev/null 2>&1; then
+            echo "Unattempted destination was created." >&2
+            exit 1
+          fi
+          # Retry the failed local worker and unattempted broker; do not overwrite the
+          # first successful remote package.
+          cat > "${folder}/retry.toml" <<'EOF'
+          [[images]]
+          source = 'forge-batch-worker:2.1.0'
+          package = 'batch-worker'
+          version = '2.1.0'
+
+          [[images]]
+          source = 'forge-batch-broker:3.0.0'
+          package = 'batch-broker'
+          version = '3.0.0'
+          EOF
+          forge-publish docker --manifest "${folder}/retry.toml" --dry-run
+          forge-publish docker --manifest "${folder}/retry.toml" --ca-bundle "${ca}"
+          if forge-publish --insecure docker --manifest "${folder}/retry.toml"; then
+            echo "Expected the existing remote versions to be refused." >&2
+            exit 1
+          fi
+          docker image rm "${api}" "${worker}" "${broker}" "${first}" "${second}" "${third}"
+          export DOCKER_CONFIG="$(mktemp -d)"
+          trap 'rm -rf "${DOCKER_CONFIG}"' EXIT
+          printf '{"auths":{"forge-publish.invalid":{}}}\n' > "${DOCKER_CONFIG}/config.json"
+          printf '%s\n' "${FORGE_PUBLISH_TOKEN}" | docker login --username integration --password-stdin "${registry}"
+          docker pull "${first}"
+          docker pull "${second}"
+          docker pull "${third}"
+          test "$(docker image inspect --format '{{.Id}}' "${first}")" = "${api_id}"
+          test "$(docker image inspect --format '{{.Id}}' "${second}")" = "${worker_id}"
+          test "$(docker image inspect --format '{{.Id}}' "${third}")" = "${broker_id}"
 
       - name: Show Forgejo logs on failure
         if: ${{ failure() }}

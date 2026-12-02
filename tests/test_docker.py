@@ -5,6 +5,7 @@ import subprocess
 from pathlib import Path
 from unittest.mock import ANY, Mock
 
+import certifi
 import pytest
 import requests
 from click.testing import CliRunner
@@ -13,6 +14,7 @@ from forge_publish import cli
 from forge_publish.config import Config
 from forge_publish.errors import PackageError
 from forge_publish.publishers import docker
+from forge_publish.tls import TLSPolicy
 
 IMAGE_ID = "sha256:" + "a" * 64
 OTHER_ID = "sha256:" + "b" * 64
@@ -431,3 +433,39 @@ def test_dns_failure_prevents_authentication(config, fake_docker, monkeypatch):
         publish(config)
     remote.assert_not_called()
     assert not credentials
+
+
+def test_explicit_insecure_does_not_disable_docker_remote_collision_guard(
+    config, fake_docker
+):
+    calls, credentials, _, remote, response = fake_docker
+    config.tls = TLSPolicy(insecure=True)
+    response.status_code = 200
+    with pytest.raises(PackageError, match="already exists"):
+        publish(config)
+    assert remote.call_args.kwargs["verify"] is False
+    assert not credentials
+    assert not any(args[0] == "login" for args in calls)
+
+
+def test_explicit_insecure_does_not_allow_insecure_daemon(
+    config, fake_docker, monkeypatch
+):
+    calls, credentials, _, remote, _ = fake_docker
+    config.tls = TLSPolicy(insecure=True)
+    monkeypatch.setattr(
+        docker.socket, "getaddrinfo", lambda *_: [(2, 1, 6, "", ("127.0.0.1", 0))]
+    )
+    with pytest.raises(PackageError, match="loopback"):
+        publish(config)
+    remote.assert_not_called()
+    assert not credentials
+    assert not any(args[0] == "login" for args in calls)
+
+
+def test_explicit_ca_bundle_reaches_remote_preflight(config, fake_docker):
+    _, _, _, remote, _ = fake_docker
+    bundle = Path(certifi.where())
+    config.tls = TLSPolicy(ca_bundle=bundle)
+    publish(config)
+    assert remote.call_args.kwargs["verify"] == str(bundle.resolve())

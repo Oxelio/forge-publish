@@ -13,6 +13,9 @@ def main() -> None:
     parser.add_argument("directory", type=Path)
     parser.add_argument("--allow-pack-scripts", action="store_true")
     parser.add_argument("--expect-auth-failure", action="store_true")
+    tls = parser.add_mutually_exclusive_group()
+    tls.add_argument("--ca-bundle", type=Path)
+    tls.add_argument("--insecure", action="store_true")
     args = parser.parse_args()
     token = os.environ.get("FORGE_PUBLISH_TOKEN")
     if not token:
@@ -21,6 +24,10 @@ def main() -> None:
     command = ["forge-publish", "npm", str(args.directory)]
     if args.allow_pack_scripts:
         command.append("--allow-pack-scripts")
+    if args.ca_bundle is not None:
+        command.extend(["--ca-bundle", str(args.ca_bundle)])
+    if args.insecure:
+        command.append("--insecure")
     result = subprocess.run(command, capture_output=True, check=False)
     output = result.stdout + result.stderr
     # npm's default cache is used: forge-publish strips npm_config_* overrides.
@@ -29,6 +36,11 @@ def main() -> None:
         if token.encode() in data:
             raise SystemExit("A publication credential leaked into npm output or logs.")
 
+    if (
+        args.insecure
+        and b"WARNING: TLS certificate verification is disabled" not in output
+    ):
+        raise SystemExit("Expected an explicit insecure-mode warning.")
     print(result.stdout.decode("utf-8", errors="replace"), end="")
     print(result.stderr.decode("utf-8", errors="replace"), end="")
     if args.expect_auth_failure:

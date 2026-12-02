@@ -6,34 +6,78 @@ import click
 
 from . import updater
 from .client import ForgejoClient
-from .config import configure, load_config
+from .config import Config, configure, load_config
 from .errors import ForgePublishError
-from .publishers import deb, docker, generic, npm
+from .publishers import deb, docker, docker_batch, generic, npm
+from .tls import TLSPolicy
+
+
+def _tls_options(function):
+    function = click.option(
+        "--ca-bundle",
+        type=click.Path(dir_okay=False, path_type=Path),
+        help="Verify HTTPS with an explicit PEM CA file.",
+    )(function)
+    return click.option(
+        "--insecure",
+        is_flag=True,
+        help="Disable publication TLS verification (Docker daemon excluded).",
+    )(function)
+
+
+def _publication_tls(insecure: bool, ca_bundle: Path | None) -> TLSPolicy:
+    context = click.get_current_context(silent=True)
+    if context is not None:
+        global_insecure, global_bundle = context.find_root().obj or (False, None)
+        insecure = insecure or global_insecure
+        if ca_bundle is not None and global_bundle is not None:
+            raise click.UsageError("Specify --ca-bundle only once.")
+        ca_bundle = ca_bundle if ca_bundle is not None else global_bundle
+    return TLSPolicy(insecure=insecure, ca_bundle=ca_bundle)
+
+
+def _publication_config(
+    *, dry_run: bool, insecure: bool, ca_bundle: Path | None, batch: bool = False
+) -> Config:
+    policy = _publication_tls(insecure, ca_bundle)
+    if policy.insecure:
+        if dry_run:
+            click.echo("WARNING: TLS verification would be disabled.", err=True)
+        else:
+            click.echo(
+                "WARNING: TLS certificate verification is disabled. "
+                "Credentials and artifacts may be intercepted.",
+                err=True,
+            )
+    config = load_config(require_token=not (dry_run or batch))
+    config.tls = policy
+    return config
 
 
 def _create_client(
     *,
     dry_run: bool,
     insecure: bool,
+    ca_bundle: Path | None = None,
 ) -> ForgejoClient:
-    config = load_config(require_token=not dry_run)
-
-    if insecure and not dry_run:
-        click.echo(
-            "WARNING: TLS certificate verification is disabled.",
-            err=True,
-        )
-
-    return ForgejoClient(
-        config,
-        verify_tls=not insecure,
+    config = _publication_config(
+        dry_run=dry_run, insecure=insecure, ca_bundle=ca_bundle
     )
+    return ForgejoClient(config)
 
 
 @click.group()
 @click.version_option()
-def main():
+@_tls_options
+@click.pass_context
+def main(context: click.Context, insecure: bool, ca_bundle: Path | None):
     """Publish packages to Forgejo package registries."""
+    if (insecure or ca_bundle is not None) and context.invoked_subcommand in {
+        "config",
+        "update",
+    }:
+        raise click.UsageError("TLS publication options apply only to publishers.")
+    context.obj = (insecure, ca_bundle)
 
 
 @main.command("config")
@@ -84,17 +128,14 @@ def config_command(
     "-c",
     required=True,
 )
-@click.option(
-    "--insecure",
-    is_flag=True,
-    help="Disable TLS certificate verification.",
-)
+@_tls_options
 @click.option("--dry-run", is_flag=True)
 def deb_command(
     file: Path,
     distribution: str,
     component: str,
     insecure: bool,
+    ca_bundle: Path | None,
     dry_run: bool,
 ):
     """Publish a Debian package."""
@@ -102,6 +143,7 @@ def deb_command(
         client = _create_client(
             dry_run=dry_run,
             insecure=insecure,
+            ca_bundle=ca_bundle,
         )
         deb.publish(
             client=client,
@@ -138,11 +180,7 @@ def deb_command(
     "--filename",
     help="Filename stored in Forgejo.",
 )
-@click.option(
-    "--insecure",
-    is_flag=True,
-    help="Disable TLS certificate verification.",
-)
+@_tls_options
 @click.option("--dry-run", is_flag=True)
 def generic_command(
     file: Path,
@@ -150,6 +188,7 @@ def generic_command(
     version: str,
     filename: str | None,
     insecure: bool,
+    ca_bundle: Path | None,
     dry_run: bool,
 ):
     """Publish a Generic package."""
@@ -157,6 +196,7 @@ def generic_command(
         client = _create_client(
             dry_run=dry_run,
             insecure=insecure,
+            ca_bundle=ca_bundle,
         )
 
         generic.publish(
@@ -190,17 +230,21 @@ def generic_command(
         "later publication credentials."
     ),
 )
+@_tls_options
 @click.option("--dry-run", is_flag=True)
 def npm_command(
     directory: Path,
     allow_pack_scripts: bool,
+    insecure: bool,
+    ca_bundle: Path | None,
     dry_run: bool,
 ):
     """Publish an NPM package (requires npm 11.0.0 or newer)."""
     try:
         client = _create_client(
             dry_run=dry_run,
-            insecure=False,
+            insecure=insecure,
+            ca_bundle=ca_bundle,
         )
         npm.publish(
             client=client,
@@ -219,6 +263,11 @@ def npm_command(
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
     help="Load an uncompressed Docker save archive.",
 )
+@click.option(
+    "--manifest",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="Publish a release set from a TOML manifest.",
+)
 @click.option("--source", "archive_source", help="Select an embedded archive tag.")
 @click.option("--package", "package_name", help="Destination container package name.")
 @click.option("--version", help="Destination tag; defaults to an explicit source tag.")
@@ -227,17 +276,44 @@ def npm_command(
     is_flag=True,
     help="Allow replacement of an existing remote package version.",
 )
+@_tls_options
 @click.option("--dry-run", is_flag=True)
 def docker_command(
     source: str | None,
     archive: Path | None,
+    manifest: Path | None,
     archive_source: str | None,
     package_name: str | None,
     version: str | None,
     allow_existing_tag: bool,
+    insecure: bool,
+    ca_bundle: Path | None,
     dry_run: bool,
 ):
-    """Publish a local Docker image or an image from a Docker save archive."""
+    """Publish a local Docker image, Docker save archive or release manifest."""
+    if manifest is not None:
+        if any(
+            value is not None
+            for value in (source, archive, archive_source, package_name, version)
+        ):
+            raise click.UsageError(
+                "--manifest cannot be combined with single-image arguments or options."
+            )
+        try:
+            docker_batch.publish(
+                _publication_config(
+                    dry_run=dry_run,
+                    insecure=insecure,
+                    ca_bundle=ca_bundle,
+                    batch=True,
+                ),
+                manifest,
+                dry_run=dry_run,
+                allow_existing_tag=allow_existing_tag,
+            )
+        except ForgePublishError as exc:
+            raise click.ClickException(str(exc)) from exc
+        return
     if archive is not None and source is not None:
         raise click.UsageError("Use either a positional image or --archive, not both.")
     if archive is None and (source is None or archive_source is not None):
@@ -245,7 +321,9 @@ def docker_command(
             "Specify a local image, or --archive with optional --source."
         )
     try:
-        config = load_config(require_token=not dry_run)
+        config = _publication_config(
+            dry_run=dry_run, insecure=insecure, ca_bundle=ca_bundle
+        )
         if archive is not None:
             docker.publish_archive(
                 config=config,

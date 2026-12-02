@@ -5,11 +5,13 @@ import subprocess
 import tarfile
 from pathlib import Path
 
+import certifi
 import pytest
 
 from forge_publish.config import TOKEN_ENV_VAR, Config
 from forge_publish.errors import PackageError
 from forge_publish.publishers import npm
+from forge_publish.tls import TLSPolicy
 
 
 class FakeClient:
@@ -136,6 +138,7 @@ def test_npm_packs_without_credentials_before_authenticated_publish(
     monkeypatch.setenv("NPM_TOKEN", "npm-token")
     monkeypatch.setenv("NODE_AUTH_TOKEN", "node-token")
     monkeypatch.setenv("NPM_CONFIG_STRICT_SSL", "false")
+    monkeypatch.setenv("NODE_TLS_REJECT_UNAUTHORIZED", "0")
     monkeypatch.setenv("npm_config_registry", "https://environment.invalid/")
     monkeypatch.setenv("NODE_EXTRA_CA_CERTS", "/tmp/forge-ca.pem")
     monkeypatch.setenv(npm.NPM_PUBLISH_TOKEN_ENV_VAR, "inherited-publish-token")
@@ -161,6 +164,7 @@ def test_npm_packs_without_credentials_before_authenticated_publish(
         assert TOKEN_ENV_VAR not in env
         assert "NPM_TOKEN" not in env
         assert "NODE_AUTH_TOKEN" not in env
+        assert "NODE_TLS_REJECT_UNAUTHORIZED" not in env
         assert not any(key.casefold().startswith("npm_config_") for key in env)
         assert env["NODE_EXTRA_CA_CERTS"] == "/tmp/forge-ca.pem"
         assert all(value not in " ".join(command) for value in forbidden_values)
@@ -635,3 +639,33 @@ def test_read_package_json_reports_invalid_utf8(tmp_path: Path) -> None:
         npm.read_package_json(package_dir)
 
     assert isinstance(exc_info.value.__cause__, UnicodeDecodeError)
+
+
+@pytest.mark.parametrize("insecure", [True, False])
+def test_explicit_tls_options_are_limited_to_authenticated_publish(
+    tmp_path, monkeypatch, insecure
+):
+    package = tmp_path / "package"
+    _write_package(package, {"name": "example", "version": "1.0.0"})
+    client = FakeClient()
+    bundle = None if insecure else Path(certifi.where())
+    client.config.tls = TLSPolicy(insecure=insecure, ca_bundle=bundle)
+    monkeypatch.setattr(npm.shutil, "which", lambda _: "npm")
+    _mock_supported_npm(monkeypatch)
+    commands = []
+
+    def run(command, *, cwd, environment, operation):
+        commands.append(command)
+        if operation == "pack":
+            target = Path(command[2].split("=", 1)[1])
+            (target / "example.tgz").write_bytes(b"package")
+            assert npm.NPM_PUBLISH_TOKEN_ENV_VAR not in environment
+        else:
+            assert environment[npm.NPM_PUBLISH_TOKEN_ENV_VAR] == client.config.token
+            assert "--ignore-scripts" in command
+            assert client.config.token not in " ".join(command)
+
+    monkeypatch.setattr(npm, "_run_npm", run)
+    npm.publish(client, package, dry_run=False)
+    assert all(option not in commands[0] for option in client.config.tls.npm_options())
+    assert all(option in commands[1] for option in client.config.tls.npm_options())

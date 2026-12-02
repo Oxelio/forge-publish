@@ -45,7 +45,24 @@ store, or certifi files. Docker and npm subprocesses retain their own TLS trust
 configuration. The public PyPI self-update client retains its separate
 trust policy.
 
-The `--insecure` option for Debian and Generic packages disables certificate validation and therefore removes protection against man-in-the-middle attacks. Use it only in controlled environments.
+All publishers accept the invocation-only `--ca-bundle FILE` and
+`--insecure` options globally or after the command. The CLI rejects conflicts
+and validates explicit CA files before credential resolution. Requests
+precedence is: explicit insecure or explicit CA bundle (mutually exclusive),
+then `REQUESTS_CA_BUNDLE`, then `CURL_CA_BUNDLE`, then native trust.
+No TLS policy is persisted in Forgejo configuration.
+
+Explicit insecure mode disables both certificate and hostname verification
+and can expose credentials and artifacts to interception. The CLI warns
+even during dry-run. No automatic fallback is allowed. npm receives the
+chosen `--strict-ssl` and optional `--cafile` only during authenticated
+publish; inherited `NODE_TLS_REJECT_UNAUTHORIZED` is stripped along with
+existing npm configuration restrictions. Node's default trust and
+`NODE_EXTRA_CA_CERTS` remain independent of Requests' environment CA variables.
+Docker's daemon TLS and token-service policy are never weakened: insecure
+registries are still refused and remote version checks remain fail-closed.
+The updater rejects publication TLS options. Forgejo HTTP response bodies
+are omitted from error logs because a server can echo authentication data.
 
 ## Debian version marker
 
@@ -64,7 +81,7 @@ These checks apply during publication and dry-run. Decoder failures produce a co
 NPM publication requires npm 11.0.0 or newer in every mode, including `--allow-pack-scripts`, and uses two phases:
 
 1. `npm pack --ignore-scripts` runs in the package directory before any Forgejo authentication file is created. Pack lifecycle scripts (`prepack`, `prepare`, and `postpack`) are disabled by default through an explicit command-line option.
-2. `npm publish` runs from the temporary directory against the packed `.tgz`, receives a temporary `.npmrc`, forces `--registry` and `--strict-ssl=true`, and uses `--ignore-scripts`. The `.npmrc` contains the literal reference `${FORGE_PUBLISH_NPM_AUTH_TOKEN}` in the authentication entry scoped to the intended registry; it never contains the token value. Only a separate copy of the environment passed to this authenticated subprocess receives that variable's value. The token is not placed in command arguments or forge-publish messages, and the parent process environment is unchanged.
+2. `npm publish` runs from the temporary directory against the packed `.tgz`, receives a temporary `.npmrc`, forces `--registry` and the selected `--strict-ssl` (true by default), and uses `--ignore-scripts`. The `.npmrc` contains the literal reference `${FORGE_PUBLISH_NPM_AUTH_TOKEN}` in the authentication entry scoped to the intended registry; it never contains the token value. Only a separate copy of the environment passed to this authenticated subprocess receives that variable's value. The token is not placed in command arguments or forge-publish messages, and the parent process environment is unchanged.
 
 Before `npm --version` and `npm pack`, forge-publish removes `FORGE_PUBLISH_TOKEN`, `FORGE_PUBLISH_NPM_AUTH_TOKEN`, `NPM_TOKEN`, `NODE_AUTH_TOKEN`, and all inherited `npm_config_*` variables from the subprocess environment, without regard to case. Inherited variants of the dedicated publication variable are also removed before its canonical name is set for publish. Normal network and trust variables such as `HTTPS_PROXY`, `NO_PROXY`, and `NODE_EXTRA_CA_CERTS` remain available. `FORGE_PUBLISH_NPM_AUTH_TOKEN` is an internal subprocess variable, not an alternative way to configure a Forgejo token.
 
@@ -131,6 +148,26 @@ archive file and serialize daemon operations. No push is attempted if loading
 fails or the resulting tag identities disagree. Partial loading can leave
 images and tags behind; the CLI does not delete them automatically.
 
+
+## Docker release manifests
+
+Batch publication shares the single-image Docker source, TLS, tag and
+archive validation routines. Manifests have bounded size and entry count
+and reject unknown fields, implicit destinations and cross-entry tag
+conflicts. All local preflight checks precede token resolution.
+Archive streams remain open from inspection through loading; the original
+file signatures are checked again. All remote destinations are checked
+before mutation and checked again immediately before their corresponding
+publication. One temporary authenticated Docker configuration is cleaned
+up on success or error. The same daemon and registry are used throughout.
+
+A manifest is not a transaction: serialize daemon access and remote writers,
+use trusted stable files, and verify registry state after errors. No
+successful remote upload or local tag is deleted for rollback. The summary
+records the outcome observed by the CLI, not an atomic registry commit.
+
+The TLS policy is shared by every remote preflight and recheck in the batch.
+Per-entry TLS overrides are not supported.
 
 ## Self-update
 
