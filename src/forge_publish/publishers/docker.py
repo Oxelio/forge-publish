@@ -8,7 +8,7 @@ import shutil
 import socket
 import subprocess
 import tempfile
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
@@ -18,7 +18,7 @@ from ..config import TOKEN_ENV_VAR, Config
 from ..errors import PackageError
 
 _COMPONENT = re.compile(r"[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*")
-_TAG = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
+_TAG = re.compile(r"\w[\w.-]{0,127}", re.ASCII)
 _IMAGE_ID = re.compile(r"sha256:[a-f0-9]{64}")
 _SOURCE = re.compile(r"[a-z0-9][a-z0-9._:/-]*")
 _DIGEST = re.compile(r"(?m)^\S+: digest: (sha256:[a-f0-9]{64})\b")
@@ -193,7 +193,7 @@ def _local_cli() -> DockerCLI:
         "docker_api_version",
     }
     clean = {k: v for k, v in environment.items() if k.casefold() not in excluded}
-    return replace(cli, host=host, environment=clean)
+    return DockerCLI(executable=executable, environment=clean, host=host)
 
 
 def _image_id(cli: DockerCLI, reference: str) -> str:
@@ -325,7 +325,12 @@ def _isolated_cli(cli: DockerCLI, directory: Path) -> DockerCLI:
         for key, value in cli.environment.items()
         if key.casefold() != "docker_config"
     }
-    return replace(cli, config_dir=directory, environment=environment)
+    return DockerCLI(
+        executable=cli.executable,
+        environment=environment,
+        host=cli.host,
+        config_dir=directory,
+    )
 
 
 def publish(

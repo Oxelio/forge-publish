@@ -45,6 +45,9 @@ def test_plan_defaults_and_renaming(config):
         ("app:1", "nested/app", None),
         ("app:1", None, "-invalid"),
         ("app:1", None, "x" * 129),
+        ("app:é", None, None),
+        ("app:1", None, "é1"),
+        ("app:1", None, "1é"),
         ("--help:1", None, None),
         ("invalid..name:1", None, None),
         ("app:1", "x" * 256, None),
@@ -197,7 +200,8 @@ def test_publish_uses_isolated_config_and_preserves_daemon(config, fake_docker, 
     publish(config)
     assert calls[-1] == ["image", "push", TARGET]
     assert state["target"] == IMAGE_ID
-    assert credentials and all(not path.exists() for path in credentials)
+    assert credentials
+    assert all(not path.exists() for path in credentials)
     remote.assert_called_once_with(
         "https://forge.example.com:8443/api/v1/packages/"
         "software/container/renamed/Release-1",
@@ -241,7 +245,8 @@ def test_failed_operation_cleans_credentials_and_redacts(
         publish(config)
     assert SECRET not in str(error.value)
     assert SECRET not in capsys.readouterr().out
-    assert credentials and all(not path.exists() for path in credentials)
+    assert credentials
+    assert all(not path.exists() for path in credentials)
     if operation != "image push":
         assert not any(args[:2] == ["image", "push"] for args in calls)
 
