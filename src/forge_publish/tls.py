@@ -34,3 +34,15 @@ def create_session() -> requests.Session:
     session = requests.Session()
     session.mount("https://", SystemTrustAdapter())
     return session
+
+
+def request_failure_reason(exc: requests.RequestException) -> str:
+    """Explain transport failures without echoing URLs or credentials."""
+    if isinstance(exc, requests.exceptions.SSLError):
+        return (
+            "TLS handshake or certificate validation failed. "
+            "Check system CA trust or REQUESTS_CA_BUNDLE."
+        )
+    if isinstance(exc, requests.Timeout):
+        return "Request timed out. Check registry connectivity."
+    return "Check registry connectivity and proxy settings."
