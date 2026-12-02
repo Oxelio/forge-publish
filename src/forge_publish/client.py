@@ -7,6 +7,7 @@ import requests
 
 from .config import Config
 from .errors import ForgePublishError
+from .tls import create_session, request_failure_reason
 
 REQUEST_TIMEOUT = (10, 300)
 MAX_ERROR_MESSAGE_LENGTH = 500
@@ -25,7 +26,7 @@ class ForgejoClient:
     ):
         self.config = config
         self.verify_tls = verify_tls
-        self.session = requests.Session()
+        self.session = create_session()
 
         if config.token:
             self.session.auth = (
@@ -65,7 +66,9 @@ class ForgejoClient:
                     allow_redirects=False,
                 )
         except requests.RequestException as exc:
-            raise ForgejoError(f"HTTP request failed: {exc}") from exc
+            raise ForgejoError(
+                f"HTTP request failed: {request_failure_reason(exc)}"
+            ) from exc
         except OSError as exc:
             raise ForgejoError(f"Unable to read file: {file}") from exc
 
@@ -98,7 +101,9 @@ class ForgejoClient:
                 allow_redirects=False,
             )
         except requests.RequestException as exc:
-            raise ForgejoError(f"HTTP request failed: {exc}") from exc
+            raise ForgejoError(
+                f"HTTP request failed: {request_failure_reason(exc)}"
+            ) from exc
 
         if response.status_code == 404 and ignore_404:
             return

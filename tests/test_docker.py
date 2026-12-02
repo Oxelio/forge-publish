@@ -164,7 +164,10 @@ def fake_docker(monkeypatch, tmp_path):
     response.__enter__ = Mock(return_value=response)
     response.__exit__ = Mock(return_value=False)
     remote = Mock(return_value=response)
-    monkeypatch.setattr(docker.requests, "get", remote)
+    session = Mock(get=remote)
+    session.__enter__ = Mock(return_value=session)
+    session.__exit__ = Mock(return_value=False)
+    monkeypatch.setattr(docker, "create_session", Mock(return_value=session))
     return calls, credentials, state, remote, response
 
 
@@ -268,13 +271,30 @@ def test_remote_replacement_requires_explicit_consent(config, fake_docker):
     assert calls[-1] == ["image", "push", TARGET]
 
 
-def test_remote_connection_failure_is_redacted(config, fake_docker):
-    _, credentials, _, remote, _ = fake_docker
-    remote.side_effect = requests.RequestException(SECRET)
-    with pytest.raises(PackageError) as error:
-        publish(config)
+@pytest.mark.parametrize(
+    ("exception", "message"),
+    [
+        (requests.RequestException, "Check registry connectivity and proxy settings"),
+        (requests.Timeout, "Request timed out"),
+        (
+            requests.exceptions.SSLError,
+            "TLS handshake or certificate validation failed",
+        ),
+        (OSError, "Check the configured TLS CA bundle"),
+    ],
+)
+@pytest.mark.parametrize("allow_existing_tag", [False, True])
+def test_remote_connection_failure_is_redacted(
+    config, fake_docker, exception, message, allow_existing_tag
+):
+    calls, credentials, _, remote, _ = fake_docker
+    remote.side_effect = exception(SECRET)
+    with pytest.raises(PackageError, match=message) as error:
+        publish(config, allow_existing_tag=allow_existing_tag)
     assert SECRET not in str(error.value)
     assert not credentials
+    assert not any(args[0] == "login" for args in calls)
+    assert not any(args[:2] == ["image", "push"] for args in calls)
 
 
 @pytest.mark.parametrize(

@@ -190,7 +190,7 @@ jobs:
             echo "Expected the untrusted Forgejo certificate to be rejected." >&2
             exit 1
           fi
-          grep -q 'CERTIFICATE_VERIFY_FAILED' "${RUNNER_TEMP}/untrusted-tls.log"
+          grep -q 'TLS handshake or certificate validation failed' "${RUNNER_TEMP}/untrusted-tls.log"
 
       - name: Publish Generic package with verified TLS
         env:
@@ -201,6 +201,30 @@ jobs:
           forge-publish generic "${RUNNER_TEMP}/integration.bin" \
             --package integration-generic \
             --version 1.0.0
+
+      - name: Verify system CA trust and reject hostname mismatch
+        run: |
+          unset REQUESTS_CA_BUNDLE CURL_CA_BUNDLE
+          forge-publish generic "${RUNNER_TEMP}/integration.bin" \
+            --package integration-system-trust \
+            --version 1.0.0
+
+          python - <<'PY'
+          import os
+
+          import requests
+
+          from forge_publish.tls import create_session
+
+          url = f"https://{os.environ['FORGEJO_BIND_IP']}:3000/api/v1/version"
+          with create_session() as session:
+              try:
+                  session.get(url, timeout=10)
+              except requests.exceptions.SSLError:
+                  pass
+              else:
+                  raise SystemExit("Expected TLS hostname mismatch to be rejected.")
+          PY
 
       - name: Publish Generic package with explicit insecure opt-in
         run: |
@@ -352,10 +376,9 @@ jobs:
             --distribution integration \
             --component main
 
-      - name: Publish and pull Docker image with verified TLS
-        env:
-          REQUESTS_CA_BUNDLE: ${{ runner.temp }}/forgejo/cert.pem
+      - name: Publish and pull Docker image with system CA trust
         run: |
+          unset REQUESTS_CA_BUNDLE CURL_CA_BUNDLE
           registry=forgejo-ci.test:3000
           target="${registry}/integration/integration-docker:Release-1"
           printf 'forge-publish Docker integration\n' > "${RUNNER_TEMP}/image-content"
@@ -364,6 +387,16 @@ jobs:
           forge-publish docker forge-source:1.0.0 --package integration-docker --version Release-1 --dry-run
           if docker image inspect "${target}" >/dev/null 2>&1; then
             echo "Dry-run unexpectedly created a local tag." >&2
+            exit 1
+          fi
+          if REQUESTS_CA_BUNDLE="$(python -m certifi)" forge-publish docker forge-source:1.0.0 --package integration-docker --version Release-1 \
+            2> "${RUNNER_TEMP}/docker-untrusted-tls.log"; then
+            echo "Expected the Docker tag check to reject the untrusted certificate." >&2
+            exit 1
+          fi
+          grep -q 'TLS handshake or certificate validation failed' "${RUNNER_TEMP}/docker-untrusted-tls.log"
+          if docker image inspect "${target}" >/dev/null 2>&1; then
+            echo "Failed TLS preflight unexpectedly created a local tag." >&2
             exit 1
           fi
           forge-publish docker forge-source:1.0.0 --package integration-docker --version Release-1

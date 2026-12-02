@@ -31,6 +31,20 @@ The TOML configuration contains only non-secret connection information. File per
 
 TLS certificate verification is enabled by default.
 
+Forgejo API requests (Generic, Debian, and Docker tag checks) use a
+session-local `truststore` SSL context for default verified HTTPS. This
+recognizes trusted system CAs on Windows, Linux and macOS. Certificate and
+hostname validation remain enabled. The ordinary Requests CA handling still
+applies when an explicit bundle is configured (for example
+`REQUESTS_CA_BUNDLE`, or its fallback `CURL_CA_BUNDLE`); this path does not
+reuse the native context. Explicit bundles must contain the trusted CA
+certificates needed for the connection.
+
+Forge Publish does not modify the global Python SSL context, system trust
+store, or certifi files. Docker and npm subprocesses retain their own TLS trust
+configuration. The public PyPI self-update client retains its separate
+trust policy.
+
 The `--insecure` option for Debian and Generic packages disables certificate validation and therefore removes protection against man-in-the-middle attacks. Use it only in controlled environments.
 
 ## Debian version marker
@@ -89,7 +103,8 @@ HTTP status codes. The daemon's insecure-registry policy is checked before
 authentication, including explicit target entries and custom CIDRs. Loopback
 registries are rejected because Docker implicitly treats them as insecure.
 The client and daemon must resolve the registry consistently. Use a trusted
-registry certificate and configure both Docker and Python certificate trust.
+registry certificate trusted by the host and Docker daemon; configure their
+certificate trust separately where required.
 The tag check and subsequent push are not atomic; serialize writers.
 
 ## Docker archive validation

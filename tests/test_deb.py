@@ -124,7 +124,7 @@ def test_debian_redirect_is_reported_without_success(
     )
     monkeypatch.setattr(cli, "load_config", lambda *, require_token: config)
     session, adapter = redirect_session(status_code)
-    monkeypatch.setattr("forge_publish.client.requests.Session", lambda: session)
+    monkeypatch.setattr("forge_publish.client.create_session", lambda: session)
 
     result = CliRunner().invoke(
         main,
