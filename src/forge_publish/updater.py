@@ -184,10 +184,8 @@ def _check_source(env: dict[str, str]) -> None:
     for line in output.splitlines():
         key, _, value = line.partition("=")
         setting = key.rsplit(".", 1)[-1]
-        if (
-            setting == "index-url"
-            and value.strip("'\"").rstrip("/") != INDEX.rstrip("/")
-        ):
+        index_url = value.strip("'\"").rstrip("/")
+        if setting == "index-url" and index_url != INDEX.rstrip("/"):
             raise _unsupported("A custom pip index is configured.")
         if setting in {
             "extra-index-url",
@@ -215,7 +213,7 @@ def installation(env: dict[str, str]) -> Installation:
         raise _unsupported(
             "Editable, local and direct-URL installations are unsupported."
         )
-    if not Path(dist.locate_file("")).resolve().is_relative_to(prefix):
+    if not Path(str(dist.locate_file(""))).resolve().is_relative_to(prefix):
         raise _unsupported("Distribution is outside the active virtual environment.")
     try:
         settings = (prefix / "pyvenv.cfg").read_text(encoding="utf-8")
@@ -226,9 +224,7 @@ def installation(env: dict[str, str]) -> Installation:
         for key, _, value in (line.partition("=") for line in settings.splitlines())
     }
     if options.get("include-system-site-packages") != "false":
-        raise _unsupported(
-            "Environments sharing system site packages are unsupported."
-        )
+        raise _unsupported("Environments sharing system site packages are unsupported.")
     _check_source(env)
     metadata = prefix / "pipx_metadata.json"
     if metadata.exists():
