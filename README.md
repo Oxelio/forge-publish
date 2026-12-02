@@ -150,6 +150,14 @@ forge-publish docker --archive ./release.tar --package app-api --version 1.4.0
 
 See [Docker publishing](docs/publishing.md#docker) for TLS prerequisites, context support and tag replacement policy.
 
+For private CAs, Forgejo HTTP requests use system trust by default. Supply an explicit PEM bundle when necessary:
+
+```bash
+forge-publish --ca-bundle company-ca.pem docker app:1.4.1
+```
+
+All publishers accept `--ca-bundle` and the explicit, unsafe `--insecure` option before or after the publisher name. Docker daemon trust remains independent. See [TLS policy](docs/security.md#tls).
+
 All publishing commands support `--dry-run`.
 
 ## Documentation

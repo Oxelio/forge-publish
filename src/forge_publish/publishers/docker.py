@@ -303,7 +303,7 @@ def _check_remote_tag(
                 url,
                 auth=authenticate,
                 timeout=(10, 30),
-                verify=True,
+                verify=config.tls.verify,
                 allow_redirects=False,
                 stream=True,
             ) as response,

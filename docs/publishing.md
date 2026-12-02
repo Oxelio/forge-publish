@@ -78,7 +78,7 @@ forge-publish npm ./my-package --allow-pack-scripts
 
 This option passes `--ignore-scripts=false` only to the pack phase, overriding npm configuration that disables scripts. It executes package code with other inherited environment variables. A hook can leave background processes running that may read the Forgejo credentials introduced later; opt-in therefore forfeits that credential-isolation guarantee. The CLI displays a warning and the selected policy, including during `--dry-run`. Authenticated publication always keeps lifecycle scripts disabled. See [NPM credential isolation](security.md#npm-credential-isolation).
 
-The package is first packed without Forgejo credentials. The generated archive is then published from an isolated temporary directory with a temporary `.npmrc` containing the literal `${FORGE_PUBLISH_NPM_AUTH_TOKEN}` reference, TLS verification forced on, lifecycle scripts disabled, and inherited `npm_config_*` settings removed. The token value is supplied only in a copy of the environment for `npm publish`; it is absent from that file and command arguments. All inherited case variants of this internal variable are removed before version detection and packing, and the parent environment is unchanged. Project-local `.npmrc`, environment-level npm configuration, and conflicting `publishConfig.registry` or `publishConfig.strict-ssl` values therefore cannot redirect the authenticated publish or disable TLS verification. Processes running under the same account may still inspect process credentials; this isolation is not a sandbox for untrusted pack scripts.
+The package is first packed without Forgejo credentials. The generated archive is then published from an isolated temporary directory with a temporary `.npmrc` containing the literal `${FORGE_PUBLISH_NPM_AUTH_TOKEN}` reference, the explicitly selected TLS policy (verified by default), lifecycle scripts disabled, and inherited `npm_config_*` settings removed. The token value is supplied only in a copy of the environment for `npm publish`; it is absent from that file and command arguments. All inherited case variants of this internal variable are removed before version detection and packing, and the parent environment is unchanged. Project-local `.npmrc`, environment-level npm configuration, and conflicting `publishConfig.registry` or `publishConfig.strict-ssl` values therefore cannot redirect the authenticated publish or override the selected strict-SSL policy. Processes running under the same account may still inspect process credentials; this isolation is not a sandbox for untrusted pack scripts.
 
 Inherited `npm_config_*` variables are intentionally rejected case-insensitively rather than selectively allowlisted, including proxy, custom-CA, retry, timeout, and cache settings expressed through npm configuration. For supported network or trust customization, use standard environment variables such as `HTTPS_PROXY`, `NO_PROXY`, and `NODE_EXTRA_CA_CERTS`; these remain available to npm. This keeps the registry, authentication file, TLS verification, and authenticated publish behavior deterministic.
 
@@ -121,7 +121,7 @@ Install the registry CA in the Docker daemon's trust store (for example
 by Python requests (or use `REQUESTS_CA_BUNDLE`). Docker must not mark the
 target insecure. Custom insecure CIDRs and loopback registry addresses are
 refused. Do not configure Docker Desktop or daemon-side DNS differently from
-the client for the target registry. No insecure-TLS flag is provided.
+the client for the target registry. Publication TLS options apply only to the Forgejo HTTP preflight, not the Docker daemon.
 The token needs package read/write permission. Authentication is isolated
 from the user's existing Docker configuration; see [security](security.md#docker-credential-isolation).
 
@@ -194,30 +194,32 @@ forge-publish npm --dry-run
 
 Dry-run validates local metadata and displays the operation without requiring a Forgejo token. Docker additionally requires a running local daemon for read-only inspection.
 
-## Private CA certificates
+## TLS policy and private CA certificates
 
-For an internal Forgejo instance, install its trusted CA through your operating
-system's certificate management. Default verified Forgejo API requests use
-the system trust store through `truststore`.
+Forgejo HTTP requests use system CA trust by default. Supply a valid PEM file
+to override it explicitly:
 
-For an explicit PEM bundle, set `REQUESTS_CA_BUNDLE` in the process environment.
-Requests also accepts `CURL_CA_BUNDLE` as a fallback. These settings override
-the default Forgejo API trust behavior, not Docker daemon or npm trust.
-For example, in PowerShell:
-
-```powershell
-$env:REQUESTS_CA_BUNDLE = "C:\certificates\company-ca-bundle.pem"
-forge-publish docker frontend:1.4.1
+```bash
+forge-publish --ca-bundle company-ca.pem docker frontend:1.4.1
+forge-publish docker frontend:1.4.1 --ca-bundle company-ca.pem
+forge-publish generic firmware.bin --package firmware --version 1.0 --ca-bundle company-ca.pem
+forge-publish npm ./package --ca-bundle company-ca.pem
 ```
 
-If Docker login succeeds but the Forgejo tag check reports a TLS handshake or
-certificate validation error, check the host's CA trust and any explicit
-bundle override. A successful dry-run does not check remote TLS or credentials.
-Configure the Docker daemon's trusted registry CA separately if required; for
-npm, use its supported trust settings such as `NODE_EXTRA_CA_CERTS`.
+The global and publisher-local forms are equivalent. Existing Debian and
+Generic `--insecure` syntax remains supported. Explicit CLI policy takes
+precedence over `REQUESTS_CA_BUNDLE`, then `CURL_CA_BUNDLE`, then native
+system trust for Requests. No TLS policy is saved to config.toml. npm
+uses Node trust and its environment (including `NODE_EXTRA_CA_CERTS`) by
+default; an explicit bundle is passed as `--cafile` for publish only.
 
-## Insecure TLS
+For controlled testing only, `--insecure` disables certificate and hostname
+verification for the Forgejo HTTP requests or authenticated npm publish.
+The CLI warns before use. It cannot be combined with `--ca-bundle`.
+It never changes Docker daemon settings, which must still trust the registry
+and token service. It never changes the PyPI self-update trust policy.
+Prefer verified HTTPS even in private networks.
 
-Debian and Generic publication support `--insecure` for controlled environments using certificates that cannot be validated by the local trust store.
-
-Prefer installing the correct CA certificate instead. NPM and Docker publication do not expose an insecure-TLS option.
+Dry-run validates explicit PEM files locally without resolving credentials,
+contacting Forgejo, or modifying files, tags or packages. A successful
+dry-run does not confirm the remote certificate or permissions.
