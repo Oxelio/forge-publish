@@ -430,11 +430,11 @@ def _push(
 
 def _require_absent(cli: DockerCLI, reference: str) -> None:
     canonical = docker_archive.canonical_reference(reference)
+    registry, _, repository = canonical.partition("/")
     familiar = canonical
-    if canonical.startswith("docker.io/"):
-        familiar = canonical.removeprefix("docker.io/")
-        if familiar.startswith("library/") and familiar.count("/") == 1:
-            familiar = familiar.removeprefix("library/")
+    if registry == "docker.io":
+        namespace, _, image = repository.partition("/")
+        familiar = image if namespace == "library" and "/" not in image else repository
     for candidate in sorted({reference, canonical, familiar}):
         if _local_tag_ids(cli, candidate):
             raise PackageError(
