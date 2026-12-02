@@ -147,9 +147,14 @@ def test_upload_uses_timeout(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "error", [requests.ConnectionError, requests.Timeout, requests.exceptions.SSLError]
+    ("error", "message"),
+    [
+        (requests.ConnectionError, "Check registry connectivity and proxy settings"),
+        (requests.Timeout, "Request timed out"),
+        (requests.exceptions.SSLError, "TLS handshake or certificate validation failed"),
+    ],
 )
-def test_upload_reports_network_error(tmp_path: Path, error) -> None:
+def test_upload_reports_network_error(tmp_path: Path, error, message) -> None:
     package = tmp_path / "package.bin"
     package.write_bytes(b"data")
     client = _client()
@@ -157,7 +162,7 @@ def test_upload_reports_network_error(tmp_path: Path, error) -> None:
 
     with pytest.raises(
         ForgejoError,
-        match="HTTP request failed: connection failed",
+        match=f"HTTP request failed: {message}",
     ):
         client.upload(
             url="https://forge.example.com/upload",
@@ -218,13 +223,18 @@ def test_delete_ignores_404_when_requested() -> None:
 
 
 @pytest.mark.parametrize(
-    "error", [requests.ConnectionError, requests.Timeout, requests.exceptions.SSLError]
+    ("error", "message"),
+    [
+        (requests.ConnectionError, "Check registry connectivity and proxy settings"),
+        (requests.Timeout, "Request timed out"),
+        (requests.exceptions.SSLError, "TLS handshake or certificate validation failed"),
+    ],
 )
-def test_delete_reports_network_error(error) -> None:
+def test_delete_reports_network_error(error, message) -> None:
     client = _client()
     client.session = FailingDeleteSession(error)
 
-    with pytest.raises(ForgejoError, match="HTTP request failed: connection failed"):
+    with pytest.raises(ForgejoError, match=f"HTTP request failed: {message}"):
         client.delete(
             url="https://forge.example.com/package",
             dry_run=False,
