@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v2.6.0 (2026-12-02)
+
+### Features
+
+- **cli**: Publish Docker release sets and unify TLS policy
+  ([#105](https://github.com/Oxelio/forge-publish/pull/105),
+  [`cdd98bc`](https://github.com/Oxelio/forge-publish/commit/cdd98bc5d4561bd71018da4d1000259022804c51))
+
+
 ## v2.5.2 (2026-12-02)
 
 ### Bug Fixes
