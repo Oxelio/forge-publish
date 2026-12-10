@@ -31,7 +31,7 @@ dev = [
 ]
 release = [
     "build>=1.2",
-    "cyclonedx-bom==9.0.0",
+    "cyclonedx-bom==9.0.2",
     "python-semantic-release==10.7.0",
 ]
 
